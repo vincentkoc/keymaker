@@ -86,6 +86,7 @@ keymaker ssh-agent builder -- git ls-remote builder:team/app.git
 | [Bitwarden Secrets Manager](src/backends/bitwarden.rs) | `bws://<project>/<secret>` | No |
 | [HashiCorp Vault / OpenBao](src/backends/hashicorp_vault.rs) | `vault://<mount>/<path>#<field>` | No |
 | [SOPS + age](src/backends/sops_age.rs) | `sops://<file>#<dot.path>` | Yes |
+| [KeePass / KeePassXC](docs/KEEPASS.md) | `keepass://<absolute-file>#<entry-path>:<attribute>` | Yes |
 
 For 1Password, pin the 26-character lowercase alphanumeric vault ID, not its display name.
 

@@ -2,6 +2,7 @@
 
 pub mod bitwarden;
 pub mod hashicorp_vault;
+pub mod keepass;
 pub mod onepassword;
 pub mod sops_age;
 
@@ -100,6 +101,7 @@ pub fn backend_for(name: &str) -> Result<Box<dyn VaultBackend>, KeymakerError> {
         "1password" | "op" => Ok(Box::new(onepassword::OnePasswordBackend)),
         "sops-age" | "sops" => Ok(Box::new(sops_age::SopsAgeBackend)),
         "bitwarden" | "bws" => Ok(Box::new(bitwarden::BitwardenBackend)),
+        "keepass" | "keepassxc" => Ok(Box::new(keepass::KeePassBackend)),
         "vault" | "openbao" | "hashicorp-vault" => {
             Ok(Box::new(hashicorp_vault::HashiCorpVaultBackend))
         }
