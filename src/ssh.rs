@@ -3,7 +3,7 @@
 use crate::backends::{backend_for, BackendContext};
 use crate::config::{KeymakerConfig, SshTargetConfig};
 use crate::crypto_policy::{hardened_ssh_options, validate_ssh_pubkey};
-use crate::env_scrub::clean_process_env;
+use crate::env_scrub::clean_process_env_excluding;
 use crate::error::KeymakerError;
 use crate::policy::check_ref;
 use crate::store::load_profile_token;
@@ -106,12 +106,8 @@ pub fn run_with_ephemeral_agent(
     };
 
     let token = load_profile_token(root, &target.profile, profile, use_runtime_env)?;
-    let ctx = BackendContext {
-        profile_name: target.profile.clone(),
-        token,
-        binary_override: profile.binary.clone(),
-        timeout_secs: 45,
-    };
+    let ctx = BackendContext::new(target.profile.clone(), token, profile.binary.clone(), 45)
+        .with_bootstrap_names(cfg);
 
     if let Some(ref pref) = pub_ref {
         let pubkey = backend.resolve(&ctx, pref)?;
@@ -146,7 +142,9 @@ pub fn run_with_ephemeral_agent(
     let agent_bin = std::env::var("KEYMAKER_SSH_AGENT_BIN").unwrap_or_else(|_| "ssh-agent".into());
     let add_bin = std::env::var("KEYMAKER_SSH_ADD_BIN").unwrap_or_else(|_| "ssh-add".into());
 
-    let agent_out = Command::new(&agent_bin)
+    let process_env = clean_process_env_excluding(&cfg.bootstrap_env_names());
+    let agent_out = ctx
+        .command(&agent_bin)
         .args([
             "-s",
             "-a",
@@ -154,8 +152,6 @@ pub fn run_with_ephemeral_agent(
             "-t",
             &target.ttl_seconds.to_string(),
         ])
-        .env_clear()
-        .envs(clean_process_env())
         .output()
         .map_err(|e| KeymakerError::Backend(format!("failed to start ssh-agent: {e}")))?;
     if !agent_out.status.success() {
@@ -166,10 +162,9 @@ pub fn run_with_ephemeral_agent(
     let agent_stdout = String::from_utf8_lossy(&agent_out.stdout);
     guard.pid = parse_agent_pid(&agent_stdout);
 
-    let mut add_child = Command::new(&add_bin)
+    let mut add_child = ctx
+        .command(&add_bin)
         .arg("-")
-        .env_clear()
-        .envs(clean_process_env())
         .env("SSH_AUTH_SOCK", &sock_path)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -189,7 +184,7 @@ pub fn run_with_ephemeral_agent(
         ));
     }
 
-    let mut child_env = clean_process_env();
+    let mut child_env = process_env;
     child_env.remove("SSH_AUTH_SOCK");
     child_env.remove("SSH_AGENT_PID");
     child_env.insert(

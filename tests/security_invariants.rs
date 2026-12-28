@@ -120,6 +120,67 @@ API_KEY = "op://{VAULT_A}/myitem/token"
     assert_eq!(cross.status.code(), Some(2));
 }
 
+#[test]
+fn configured_bootstrap_variables_are_private_to_the_broker() {
+    let tmp = TempDir::new().unwrap();
+    let fake_op = tmp.path().join("fake-op-bootstrap");
+    write_exec(
+        &fake_op,
+        r#"#!/usr/bin/env python3
+import os, sys
+assert os.environ.get('OP_SERVICE_ACCOUNT_TOKEN') == 'fixture-runtime-token'
+assert 'CUSTOM_BOOTSTRAP' not in os.environ
+assert 'OTHER_BOOTSTRAP' not in os.environ
+assert 'FIXTURE_ORDINARY' not in os.environ
+print('fixture-resolved-value', end='')
+"#,
+    );
+    let toml = format!(
+        r#"
+[profiles.personal]
+backend = "op"
+vaults = ["{VAULT_A}"]
+runtime_env = "CUSTOM_BOOTSTRAP"
+binary = "{}"
+[profiles.personal.keys]
+FIXTURE_VALUE = "op://{VAULT_A}/fixture/password"
+[profiles.other]
+backend = "op"
+vaults = ["{VAULT_A}"]
+runtime_env = "other_bootstrap"
+"#,
+        fake_op.display()
+    );
+    let root = setup_protected_config(&tmp, &toml, None);
+    let output = Command::new(env!("CARGO_BIN_EXE_keymaker"))
+        .args([
+            "run",
+            "personal",
+            "--runtime-token",
+            "--key",
+            "FIXTURE_VALUE",
+            "--",
+            "sh",
+            "-ec",
+            r#"
+test "$FIXTURE_VALUE" = fixture-resolved-value
+test "$FIXTURE_ORDINARY" = ordinary
+test -z "${CUSTOM_BOOTSTRAP+x}${OTHER_BOOTSTRAP+x}${OP_SERVICE_ACCOUNT_TOKEN+x}"
+"#,
+        ])
+        .env("KEYMAKER_CONFIG_DIR", root)
+        .env("CUSTOM_BOOTSTRAP", "fixture-runtime-token")
+        .env("OTHER_BOOTSTRAP", "fixture-other-token")
+        .env("FIXTURE_ORDINARY", "ordinary")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn lookup_discards_secret_values_and_missing_token_never_uses_ambient() {

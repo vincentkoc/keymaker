@@ -90,6 +90,7 @@ pub fn has_macos_keychain_token(service: &str, profile_name: &str) -> bool {
         return false;
     }
     Command::new("/usr/bin/security")
+        .env_clear()
         .args(["find-generic-password", "-s", service, "-a", profile_name])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -108,6 +109,7 @@ fn load_macos_keychain_token(
         ));
     }
     let output = Command::new("/usr/bin/security")
+        .env_clear()
         .args([
             "find-generic-password",
             "-s",

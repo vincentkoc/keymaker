@@ -19,11 +19,10 @@ container=$(docker run --detach --network none --entrypoint "$cli" "$image" \
   server -dev -dev-no-store-token -dev-root-token-id=fixture-root -dev-listen-address=127.0.0.1:8200)
 export VAULT_ADDR=http://127.0.0.1:8200
 export KEYMAKER_VAULT_ADDR="$VAULT_ADDR"
-export KEYMAKER_E2E_VAULT_CONTAINER="$container" KEYMAKER_E2E_VAULT_CLI="$cli"
 
-cat > "$work/provider" <<'SH'
+cat > "$work/provider" <<SH
 #!/usr/bin/env bash
-exec docker exec -i -e VAULT_ADDR -e VAULT_TOKEN -e BAO_ADDR -e BAO_TOKEN "$KEYMAKER_E2E_VAULT_CONTAINER" "$KEYMAKER_E2E_VAULT_CLI" "$@"
+exec docker exec -i -e VAULT_ADDR -e VAULT_TOKEN -e BAO_ADDR -e BAO_TOKEN "$container" "$cli" "\$@"
 SH
 chmod +x "$work/provider"
 export VAULT_TOKEN=fixture-root
