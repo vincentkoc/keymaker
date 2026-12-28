@@ -1,0 +1,35 @@
+use keymaker::env_scrub::scrub_pairs_excluding;
+use keymaker::policy::{handle_mutation_outcome, MutationOutcome, NextAction};
+
+#[test]
+fn lean_and_rust_share_policy_cases() {
+    let fixture = include_str!("fixtures/policy.tsv");
+    assert!(!fixture.is_empty());
+    for (index, line) in fixture.lines().enumerate() {
+        let cells = line.split('\t').collect::<Vec<_>>();
+        let pass = match cells.as_slice() {
+            ["env", names, key, value, expectation] => {
+                let names = names.split(',').map(str::to_owned).collect::<Vec<_>>();
+                let keep = scrub_pairs_excluding([(*key, *value)], &names).contains_key(*key);
+                matches!((*expectation, keep), ("keep", true) | ("drop", false))
+            }
+            ["mutation", outcome, action] => {
+                let outcome = match *outcome {
+                    "confirmed" => MutationOutcome::Confirmed,
+                    "failed-before-write" => MutationOutcome::FailedBeforeWrite,
+                    "uncertain-timeout" => MutationOutcome::UncertainTimeout,
+                    _ => panic!("unknown outcome '{outcome}'"),
+                };
+                let action = match *action {
+                    "finish" => NextAction::Finish,
+                    "refuse" => NextAction::ReportRefusal,
+                    "stop" => NextAction::StopUnknownNoRetry,
+                    _ => panic!("unknown action '{action}'"),
+                };
+                handle_mutation_outcome(outcome) == action
+            }
+            _ => false,
+        };
+        assert!(pass, "shared policy case {} failed: {line}", index + 1);
+    }
+}
