@@ -1,60 +1,107 @@
-# keymaker
+![A hand carrying a ring of brass keys toward a sunlit doorway](docs/keymaker.jpg)
 
-Lean, verifiable, cross-OS credential and ephemeral SSH broker for AI agent fleets.
+# Keymaker
 
-`keymaker` opens scoped, vault-pinned doors between agents and external systems without exposing bootstrap tokens, ambient auth, or wider vault access.
+Give an AI agent the key it needs without handing it the whole vault.
 
-## Design Principles
+[![CI](https://github.com/vincentkoc/keymaker/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vincentkoc/keymaker/actions/workflows/ci.yml)
+[![MIT](https://img.shields.io/badge/license-MIT-24634f)](LICENSE)
+[![Sponsor](https://img.shields.io/badge/Sponsor-vincentkoc-bd4574)](https://github.com/sponsors/vincentkoc)
 
-- **Explicit vault pinning:** every profile lists the exact vault IDs/mounts/files it may touch. Widening an upstream service account never widens an agent's blast radius.
-- **Zero ambient fallback:** missing or invalid profile credentials refuse closed; `keymaker` never falls back to desktop sessions, ambient `SSH_AUTH_SOCK`, or another profile.
-- **Process-local injection:** `keymaker run` strips all bootstrap tokens and secret URI env vars before spawning the child, injects only the requested keys, and scrubs tokens from memory with `zeroize`.
-- **Composable by design:** `keymaker ssh-agent <target> -- <cmd...>` runs an ephemeral TTL `ssh-agent` around *any* transport (`ssh`, `mosh`, `rsync`, `scp`, `git`) with zero transport-specific hardcoding. Offline mode works natively via local encrypted backends (`sops-age`) with zero network calls.
-- **Strong crypto enforcement:** rejects weak SSH key algorithms (`ssh-dss`, RSA < 3072 bits) and weak ciphers/KEX/MACs (`3des-cbc`, `*-cbc`, `arcfour*`, `hmac-sha1`, `hmac-md5`, `diffie-hellman-group1-sha1`), and flags issues in `doctor` and `status`.
-- **Formally verified policy core:** `proofs/Keymaker/SecurityInvariants.lean` proves the core policy invariants in Lean 4 with zero `sorry`.
+**English** · [简体中文](https://github.com/vincentkoc/keymaker/blob/main/docs/i18n/README.zh-CN.md) · [日本語](https://github.com/vincentkoc/keymaker/blob/main/docs/i18n/README.ja.md) · [한국어](https://github.com/vincentkoc/keymaker/blob/main/docs/i18n/README.ko.md) · [Español](https://github.com/vincentkoc/keymaker/blob/main/docs/i18n/README.es.md) · [Français](https://github.com/vincentkoc/keymaker/blob/main/docs/i18n/README.fr.md) · [Deutsch](https://github.com/vincentkoc/keymaker/blob/main/docs/i18n/README.de.md) · [Русский](https://github.com/vincentkoc/keymaker/blob/main/docs/i18n/README.ru.md)
 
-## Commands
+A build agent needs a staging token. Your deployment tool needs an SSH key for one host. Keymaker is a Rust CLI that handles both: it passes named secrets to a child process or starts a temporary SSH agent for a command.
+
+Each profile lists the vaults, projects, mounts or files it can use. Giving the upstream account access to another vault doesn’t add that vault to the profile.
+
+## Try it without a vault
+
+Install from source with Git and stable Rust (Cargo). The first build downloads dependencies. Make sure Cargo’s `bin` directory is on your `PATH`.
+
+```sh
+git clone https://github.com/vincentkoc/keymaker.git
+cd keymaker
+cargo install --locked --path .
+keymaker --version
+```
+
+On macOS or Linux, run this block in Bash. It creates a temporary profile with one name, `BUILD_TOKEN`, then asks for `PROD_TOKEN`. You don’t need an account, a token or the 1Password CLI.
 
 ```bash
-# Run a command with scoped secrets injected into its process environment
-keymaker run personal --key GITHUB_TOKEN -- gh api user
-keymaker run personal --env API_KEY=op://<vault>/<item>/<field> -- ./tool
-
-# Run any SSH-based transport (ssh, mosh, rsync, git) with an ephemeral scoped ssh-agent
-keymaker ssh-agent builder -- mosh builder
-keymaker ssh-agent builder -- rsync -az ./dist/ builder:/srv/app/
-
-# Direct hardened SSH wrapper (enforces strong ciphers, KEX, MACs, and known hosts)
-keymaker ssh builder -- uname -a
-keymaker ssh-target builder
-
-# Metadata-only lookup (values are always discarded), diagnostics, and token provisioning
-keymaker lookup personal --vault <vault-id> --query deploy
-keymaker provision personal --store file --stdin < /path/to/pipe
-keymaker status
-keymaker doctor
+(
+  set -e
+  umask 077
+  demo=$(mktemp -d)
+  trap 'rm -f "$demo/profiles.toml"; rmdir "$demo"' EXIT
+  export KEYMAKER_CONFIG_DIR="$demo"
+  cat > "$demo/profiles.toml" <<'TOML'
+[profiles.build]
+backend = "op"
+vaults = ["abcdefghijklmnopqrstuvwxyz"]
+[profiles.build.keys]
+BUILD_TOKEN = "op://abcdefghijklmnopqrstuvwxyz/ci/token"
+TOML
+  keymaker status
+  keymaker run build --key PROD_TOKEN -- echo 'unexpected'
+)
 ```
+
+`status` lists `BUILD_TOKEN` and reports `"token_present": false`. The second command **should fail** with exit code `2` before Keymaker contacts the vault or runs `echo`:
+
+```text
+keymaker: refused: key 'PROD_TOKEN' is not registered in profile 'build'
+```
+
+## Use your own profile
+
+Keymaker reads `profiles.toml` from `~/.config/keymaker` on macOS and Linux or `%LOCALAPPDATA%\keymaker` on Windows. `KEYMAKER_CONFIG_DIR` overrides this directory. On Unix, keep the directory private (`700`) and the file readable and writable only by its owner (`600`). Store references in the file, not secret values.
+
+The examples below assume a configured `build` profile, a registered `builder` target and the relevant backend CLI. Replace the names with your own. Only pass secrets to a command you trust: it can read and forward them.
+
+### Run a command
+
+```sh
+keymaker run build --key BUILD_TOKEN -- ./build
+```
+
+`--key` looks up a registered name. `--env NAME=URI` accepts a direct reference within the profile’s scope. Keymaker filters [known bootstrap variables and secret references](src/env_scrub.rs) before adding the requested values. Other environment variables can still reach the child.
+
+### Connect over SSH
+
+```sh
+keymaker ssh-target builder
+keymaker ssh builder -- uname -a
+keymaker ssh-agent builder -- git ls-remote builder:team/app.git
+```
+
+`ssh-target` shows the target settings. `ssh` checks known hosts strictly and applies [SSH algorithm restrictions](src/crypto_policy.rs). `ssh-agent` makes a temporary agent available to Git, rsync, mosh or another transport. The transport controls its own connection settings. The default key lifetime is 300 seconds.
 
 ## Backends
 
-Each backend lives in one small, self-contained module under `src/backends/` implementing the [`VaultBackend`](docs/BACKEND-SPEC.md) contract:
+| Backend | Reference | Offline |
+| --- | --- | --- |
+| [1Password](src/backends/onepassword.rs) | `op://<vault-id>/<item>/<field>` | No |
+| [Bitwarden Secrets Manager](src/backends/bitwarden.rs) | `bws://<project>/<secret>` | No |
+| [HashiCorp Vault / OpenBao](src/backends/hashicorp_vault.rs) | `vault://<mount>/<path>#<field>` | No |
+| [SOPS + age](src/backends/sops_age.rs) | `sops://<file>#<dot.path>` | Yes |
 
-| Backend | Module | URI Scheme | Offline | Status |
-|---|---|---|---|---|
-| 1Password (`op`) | `src/backends/onepassword.rs` | `op://<vault>/<item>/<field>` | No | Primary |
-| SOPS + age (`sops`) | `src/backends/sops_age.rs` | `sops://<vault-file>#<dot.path>` | Yes | Supported |
-| Bitwarden (`bws`/`bw`) | `src/backends/bitwarden.rs` | `bws://<project>/<secret>` | No | Supported |
-| HashiCorp Vault / OpenBao | `src/backends/hashicorp_vault.rs` | `vault://<mount>/<path>#<field>` | No | Supported |
+For 1Password, pin the 26-character lowercase alphanumeric vault ID, not its display name.
 
-Read [`docs/BACKEND-SPEC.md`](docs/BACKEND-SPEC.md) before adding or refactoring a backend.
+Use `keymaker doctor` for diagnostics and `keymaker lookup --help` for metadata searches. For file storage, `keymaker provision build --store file --stdin` reads a token from a private pipe. Never put a token on the command line. If a write returns exit code `3`, check the result before retrying.
+
+See the [profile fields](src/config.rs) and the [backend specification](docs/BACKEND-SPEC.md) for configuration and implementation details.
 
 ## Verification
 
-```bash
-# Rust unit, property, and security-invariant tests
-cargo test
-cargo clippy --all-targets -- -D warnings
+CI tests Rust on Linux, macOS and Windows. The [Lean 4 proofs](proofs/Keymaker/SecurityInvariants.lean) cover the policy model, including vault selection and environment filtering. They do not verify the Rust binary or external tools. To run the checks from the repository root, install rustfmt and Clippy with Rust, and use elan for Lean.
 
-# Lean 4 formal proofs (zero sorry, standard axioms only)
-cd proofs && lake build
+```sh
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test --all-targets
+(cd proofs && lake build)
 ```
+
+## Why Keymaker?
+
+The name is a nod to the Keymaker in *The Matrix Reloaded*. He carries a ring full of keys. You only need the one that opens your door.
