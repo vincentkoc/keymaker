@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --all-targets
+
+  lean-proofs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install elan
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build Lean 4 proofs & audit axioms
+        working-directory: proofs
+        run: |
+          lake build
+          out="$(lake env lean --stdin <<'EOF'
+          import Keymaker.SecurityInvariants
+          #print axioms Keymaker.vault_pinning_non_escape
+          #print axioms Keymaker.unpinned_vault_always_refused
+          #print axioms Keymaker.never_uses_ambient_auth
+          #print axioms Keymaker.scrub_env_removes_all_blocked
+          #print axioms Keymaker.uncertain_mutation_never_retries
+          #print axioms Keymaker.failed_provision_preserves_prior_token
+          #print axioms Keymaker.strong_key_requirements
+          #print axioms Keymaker.weak_ciphers_rejected
+          EOF
+          )"
+          echo "$out"
+          if echo "$out" | grep -q sorryAx; then
+            echo 'ERROR: sorryAx found in Lean proofs!' >&2
+            exit 1
+          fi

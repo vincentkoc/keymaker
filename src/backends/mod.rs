@@ -1,6 +1,9 @@
 //! Pluggable VaultBackend interface. See `docs/BACKEND-SPEC.md`.
 
+pub mod bitwarden;
+pub mod hashicorp_vault;
 pub mod onepassword;
+pub mod sops_age;
 
 use crate::error::KeymakerError;
 use crate::policy::SecretRef;
@@ -87,6 +90,9 @@ pub trait VaultBackend: Send + Sync {
 pub fn backend_for(name: &str) -> Result<Box<dyn VaultBackend>, KeymakerError> {
     match name {
         "1password" | "op" => Ok(Box::new(onepassword::OnePasswordBackend)),
+        "sops-age" | "sops" => Ok(Box::new(sops_age::SopsAgeBackend)),
+        "bitwarden" | "bws" => Ok(Box::new(bitwarden::BitwardenBackend)),
+        "vault" | "openbao" | "hashicorp-vault" => Ok(Box::new(hashicorp_vault::HashiCorpVaultBackend)),
         other => Err(KeymakerError::Refusal(format!(
             "unsupported vault backend '{other}'"
         ))),

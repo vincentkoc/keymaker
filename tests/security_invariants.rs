@@ -221,3 +221,184 @@ binary = "{}"
     assert!(!res.status.success());
     assert_eq!(fs::read_to_string(root.join("tokens/personal.token")).unwrap().trim(), "good-old-token");
 }
+
+#[cfg(unix)]
+#[test]
+fn ssh_agent_composes_with_custom_transport_and_isolates_ambient_sock() {
+    let tmp = TempDir::new().unwrap();
+    let fake_op = install_fake_op(&tmp);
+    let fake_agent = tmp.path().join("fake-ssh-agent");
+    write_exec(&fake_agent, r#"#!/usr/bin/env python3
+import sys
+sock = sys.argv[sys.argv.index('-a') + 1]
+open(sock, 'w').write('ready')
+print(f'SSH_AUTH_SOCK={sock}; export SSH_AUTH_SOCK;')
+print('SSH_AGENT_PID=999999; export SSH_AGENT_PID;')
+"#);
+    let fake_add = tmp.path().join("fake-ssh-add");
+    write_exec(&fake_add, r#"#!/usr/bin/env python3
+import sys
+data = sys.stdin.read()
+assert 'BEGIN OPENSSH PRIVATE KEY' in data
+"#);
+    let fake_mosh = tmp.path().join("fake-mosh");
+    write_exec(&fake_mosh, r#"#!/usr/bin/env python3
+import os, sys
+sock = os.environ.get('SSH_AUTH_SOCK', '')
+assert sock != '/ambient/desktop.sock', 'ambient SSH_AUTH_SOCK leaked!'
+assert 'keymaker-agent-' in sock, f'unexpected sock: {sock}'
+print('MOSH_OK', sys.argv[1:])
+"#);
+
+    let toml = format!(r#"
+version = 1
+[profiles.personal]
+backend = "1password"
+vaults = ["{VAULT_A}"]
+token_store = "file"
+binary = "{}"
+[ssh_targets.builder]
+profile = "personal"
+key_ref = "op://{VAULT_A}/k/private_key"
+public_key_ref = "op://{VAULT_A}/k/public_key_ed"
+host = "builder.tailnet.test"
+fixed_command = "id"
+"#, fake_op.display());
+    let root = setup_protected_config(&tmp, &toml, Some("svc-tok-123"));
+
+    // Composable ssh-agent works for mosh (or any transport) with zero mosh code in keymaker
+    let out = Command::new(env!("CARGO_BIN_EXE_keymaker"))
+        .args(["ssh-agent", "builder", "--", fake_mosh.to_str().unwrap(), "builder.tailnet.test"])
+        .env("KEYMAKER_CONFIG_DIR", &root)
+        .env("KEYMAKER_SSH_AGENT_BIN", &fake_agent)
+        .env("KEYMAKER_SSH_ADD_BIN", &fake_add)
+        .env("SSH_AUTH_SOCK", "/ambient/desktop.sock")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "stderr={}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("MOSH_OK ['builder.tailnet.test']"));
+
+    // Hardened ssh refuses command override when fixed_command is configured
+    let override_try = Command::new(env!("CARGO_BIN_EXE_keymaker"))
+        .args(["ssh", "builder", "--", "whoami"])
+        .env("KEYMAKER_CONFIG_DIR", &root)
+        .output()
+        .unwrap();
+    assert_eq!(override_try.status.code(), Some(2));
+}
+
+#[cfg(unix)]
+#[test]
+fn offline_sops_age_bitwarden_and_vault_backends_enforce_pinning_and_strip_values() {
+    let tmp = TempDir::new().unwrap();
+    let fake_sops = tmp.path().join("fake-sops");
+    write_exec(&fake_sops, r#"#!/usr/bin/env python3
+import json, os, sys
+if sys.argv[1:] == ['--version']: print('3.9.0'); sys.exit(0)
+assert os.environ.get('SOPS_AGE_KEY') == 'AGE-SECRET-KEY-TEST'
+print(json.dumps({'github': {'token': 'offline-gh-tok'}}))
+"#);
+    let fake_bws = tmp.path().join("fake-bws");
+    write_exec(&fake_bws, r#"#!/usr/bin/env python3
+import json, os, sys
+if sys.argv[1:] == ['--version']: print('1.0.0'); sys.exit(0)
+assert os.environ.get('BWS_ACCESS_TOKEN') == 'bws-tok'
+print(json.dumps([{'id': 'sec1', 'key': 'DB_PASS', 'value': 'bws-super-secret'}]))
+"#);
+    let fake_vault = tmp.path().join("fake-vault");
+    write_exec(&fake_vault, r#"#!/usr/bin/env python3
+import json, os, sys
+if sys.argv[1:] == ['version']: print('Vault v1.18'); sys.exit(0)
+assert os.environ.get('VAULT_TOKEN') == 'hvs-tok'
+if sys.argv[1:3] == ['kv', 'get']:
+    print(json.dumps({'data': {'data': {'api_key': 'vault-super-secret'}}}))
+else:
+    print(json.dumps(['app/prod']))
+"#);
+
+    let toml = format!(r#"
+version = 1
+[profiles.offline]
+backend = "sops-age"
+vaults = ["offline.sops.yaml"]
+token_store = "file"
+binary = "{}"
+[profiles.offline.keys]
+GH_TOKEN = "sops://offline.sops.yaml#github.token"
+
+[profiles.bw]
+backend = "bitwarden"
+vaults = ["proj-1"]
+token_store = "file"
+binary = "{}"
+[profiles.bw.keys]
+DB_PASS = "bws://proj-1/DB_PASS"
+
+[profiles.hv]
+backend = "vault"
+vaults = ["kv"]
+token_store = "file"
+binary = "{}"
+[profiles.hv.keys]
+API_KEY = "vault://kv/app/prod#api_key"
+"#, fake_sops.display(), fake_bws.display(), fake_vault.display());
+
+    let root = setup_protected_config(&tmp, &toml, None);
+    use std::os::unix::fs::PermissionsExt;
+    for (name, tok) in [("offline", "AGE-SECRET-KEY-TEST"), ("bw", "bws-tok"), ("hv", "hvs-tok")] {
+        let p = root.join(format!("tokens/{name}.token"));
+        fs::write(&p, format!("{tok}\n")).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    // Offline sops-age run + lookup value stripping
+    let sops_run = Command::new(env!("CARGO_BIN_EXE_keymaker"))
+        .args(["run", "offline", "--key", "GH_TOKEN", "--", "/usr/bin/env"])
+        .env("KEYMAKER_CONFIG_DIR", &root)
+        .output()
+        .unwrap();
+    assert!(sops_run.status.success());
+    assert!(String::from_utf8_lossy(&sops_run.stdout).contains("GH_TOKEN=offline-gh-tok"));
+
+    let sops_lk = Command::new(env!("CARGO_BIN_EXE_keymaker"))
+        .args(["lookup", "offline"])
+        .env("KEYMAKER_CONFIG_DIR", &root)
+        .output()
+        .unwrap();
+    assert!(sops_lk.status.success());
+    let sops_lk_out = String::from_utf8_lossy(&sops_lk.stdout);
+    assert!(sops_lk_out.contains("github.token"));
+    assert!(!sops_lk_out.contains("offline-gh-tok"));
+
+    // Bitwarden lookup discards value + cross-project refused
+    let bw_lk = Command::new(env!("CARGO_BIN_EXE_keymaker"))
+        .args(["lookup", "bw"])
+        .env("KEYMAKER_CONFIG_DIR", &root)
+        .output()
+        .unwrap();
+    assert!(bw_lk.status.success());
+    assert!(!String::from_utf8_lossy(&bw_lk.stdout).contains("bws-super-secret"));
+    let bw_cross = Command::new(env!("CARGO_BIN_EXE_keymaker"))
+        .args(["run", "bw", "--env", "X=bws://proj-2/DB_PASS", "--", "/usr/bin/true"])
+        .env("KEYMAKER_CONFIG_DIR", &root)
+        .output()
+        .unwrap();
+    assert_eq!(bw_cross.status.code(), Some(2));
+
+    // HashiCorp Vault run + lookup discards value
+    let hv_run = Command::new(env!("CARGO_BIN_EXE_keymaker"))
+        .args(["run", "hv", "--key", "API_KEY", "--", "/usr/bin/env"])
+        .env("KEYMAKER_CONFIG_DIR", &root)
+        .output()
+        .unwrap();
+    assert!(hv_run.status.success());
+    assert!(String::from_utf8_lossy(&hv_run.stdout).contains("API_KEY=vault-super-secret"));
+    let hv_lk = Command::new(env!("CARGO_BIN_EXE_keymaker"))
+        .args(["lookup", "hv", "--item", "app/prod"])
+        .env("KEYMAKER_CONFIG_DIR", &root)
+        .output()
+        .unwrap();
+    assert!(hv_lk.status.success());
+    assert!(String::from_utf8_lossy(&hv_lk.stdout).contains("api_key"));
+    assert!(!String::from_utf8_lossy(&hv_lk.stdout).contains("vault-super-secret"));
+}
