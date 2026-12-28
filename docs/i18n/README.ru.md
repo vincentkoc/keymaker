@@ -83,7 +83,7 @@ keymaker ssh-agent builder -- git ls-remote builder:team/app.git
 | Бэкенд | Формат ссылки | Работа без сети |
 | --- | --- | --- |
 | [1Password](../../src/backends/onepassword.rs) | `op://<vault-id>/<item>/<field>` | Нет |
-| [Bitwarden Secrets Manager](../../src/backends/bitwarden.rs) | `bws://<project>/<secret>` | Нет |
+| [Bitwarden Secrets Manager (экспериментально)](../BITWARDEN.md) | `bws://<project>/<secret>` | Нет |
 | [HashiCorp Vault / OpenBao](../../src/backends/hashicorp_vault.rs) | `vault://<mount>/<path>#<field>` | Нет |
 | [SOPS + age](../../src/backends/sops_age.rs) | `sops://<file>#<dot.path>` | Да |
 

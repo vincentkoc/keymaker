@@ -1,4 +1,6 @@
-# Bitwarden Secrets Manager
+# Bitwarden Secrets Manager (experimental)
+
+**Experimental:** the real-CLI smoke test is covered, but the authenticated fixture has not yet been verified end to end. Track or contribute that work in [the starter issue](https://github.com/vincentkoc/keymaker/issues/17).
 
 Use the [Bitwarden Secrets Manager CLI](https://bitwarden.com/help/secrets-manager-cli/)
 and a machine account with read access to the project. Pin the lowercase project
@@ -26,7 +28,7 @@ Linux VM. For authenticated verification, create a dedicated Secrets Manager
 project with a secret named `KEYMAKER_E2E` whose value is
 `keymaker-bws-e2e-value`. Give a fixture machine account read access to that project.
 
-Create the repository's `bws-e2e` GitHub environment with its deployment branch restricted to `main`. Add the
+A repository maintainer creates the `bws-e2e` GitHub environment with its deployment branch restricted to `main`. Add the
 `KEYMAKER_E2E_BWS_PROJECT` variable with the project UUID and the
 `KEYMAKER_E2E_BWS_TOKEN` secret with the machine account's access token.
 For a non-default endpoint add the `KEYMAKER_E2E_BWS_SERVER_URL` variable.
@@ -39,3 +41,5 @@ in `KEYMAKER_TOKEN_FIXTURE` through your secret manager and run:
 cargo build --locked
 KEYMAKER_E2E_BWS_PROJECT=<project-uuid> bash tests/e2e/bws.sh authenticated
 ```
+
+Contributors can run this locally with their own disposable Linux VM and dedicated fixture; repository administrator access is not required. Record the Keymaker commit, `bws` version, commands and pass/fail results. Share no tokens, secret values or raw provider output. A maintainer performs the protected `main` workflow dispatch before the experimental status is reassessed.
