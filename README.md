@@ -76,7 +76,7 @@ keymaker ssh builder -- uname -a
 keymaker ssh-agent builder -- git ls-remote builder:team/app.git
 ```
 
-`ssh-target` shows the target settings. `ssh` checks known hosts strictly and applies [SSH algorithm restrictions](src/crypto_policy.rs). `ssh-agent` makes a temporary agent available to Git, rsync, mosh or another transport. The transport controls its own connection settings. The default key lifetime is 300 seconds.
+`ssh-target` shows the target settings. `ssh` checks known hosts strictly and applies [SSH algorithm restrictions](src/crypto_policy.rs). `ssh-agent` makes a temporary agent available to Git, rsync, mosh or another transport. The transport controls its own connection settings. The default key lifetime is 300 seconds. Scoped agents currently use Unix sockets. The managed `ssh` route uses the literal configured host, a verified single identity, and standard known hosts or the target’s absolute `known_hosts` path. It uses its own SSH options.
 
 ## Backends
 

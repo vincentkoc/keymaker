@@ -15,10 +15,10 @@ sha2 = "0.10"
 thiserror = "2.0"
 toml = "0.8"
 zeroize = { version = "1.8", features = ["derive"] }
+tempfile = "3.15"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]
 proptest = "1.6"
-tempfile = "3.15"
