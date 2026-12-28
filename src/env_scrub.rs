@@ -14,7 +14,14 @@ const BLOCKED_KEY_PREFIXES: &[&str] = &[
     "SOPS_AGE_KEY",
 ];
 
-const BLOCKED_VALUE_PREFIXES: &[&str] = &["op://", "bws://", "bw://", "vault://", "sops://"];
+const BLOCKED_VALUE_PREFIXES: &[&str] = &[
+    "op://",
+    "bws://",
+    "bw://",
+    "vault://",
+    "sops://",
+    "keepass://",
+];
 
 pub fn is_blocked_key(key: &str) -> bool {
     let upper = key.to_ascii_uppercase();

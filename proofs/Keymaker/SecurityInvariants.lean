@@ -85,7 +85,7 @@ def blockedKeyPrefixes : List String :=
     "VAULT_ADDR", "BAO_", "SOPS_AGE_KEY"]
 
 def blockedValuePrefixes : List String :=
-  ["op://", "bws://", "bw://", "vault://", "sops://"]
+  ["op://", "bws://", "bw://", "vault://", "sops://", "keepass://"]
 
 def isBlockedEnvKey (k : String) : Bool :=
   blockedKeyPrefixes.any (fun p => k.toUpper.startsWith p)
@@ -113,6 +113,7 @@ theorem scrub_env_idempotent (env : List (String × String)) :
 #guard isBlockedEnvKey "bAo_ToKeN"
 #guard isBlockedEnvKey "sOpS_aGe_KeY_fIlE"
 #guard isBlockedEnvVal "BwS://project/secret"
+#guard isBlockedEnvVal "KeePass://database#entry:Password"
 
 /-- 4. Uncertain mutation safety (never retry on timeout/unknown) -/
 inductive MutationOutcome where
