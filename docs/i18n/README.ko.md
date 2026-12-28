@@ -4,6 +4,8 @@
 
 AI 에이전트에게 금고를 통째로 맡길 필요는 없습니다. 꼭 필요한 열쇠 하나만 건네세요.
 
+Keymaker는 [vstack](https://github.com/vincentkoc/vstack)의 일부입니다.
+
 [![지속적 통합](https://github.com/vincentkoc/keymaker/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vincentkoc/keymaker/actions/workflows/ci.yml)
 [![MIT 라이선스](https://img.shields.io/badge/license-MIT-24634f)](../../LICENSE)
 [![후원하기](https://img.shields.io/badge/Sponsor-vincentkoc-bd4574)](https://github.com/sponsors/vincentkoc)

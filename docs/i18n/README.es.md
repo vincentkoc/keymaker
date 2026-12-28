@@ -4,6 +4,8 @@
 
 Dale a un agente de IA la llave que necesita sin darle acceso a toda la bóveda.
 
+Keymaker forma parte de [vstack](https://github.com/vincentkoc/vstack).
+
 [![Integración continua](https://github.com/vincentkoc/keymaker/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vincentkoc/keymaker/actions/workflows/ci.yml)
 [![Licencia MIT](https://img.shields.io/badge/license-MIT-24634f)](../../LICENSE)
 [![Patrocinar](https://img.shields.io/badge/Sponsor-vincentkoc-bd4574)](https://github.com/sponsors/vincentkoc)

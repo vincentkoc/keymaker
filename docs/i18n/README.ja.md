@@ -4,6 +4,8 @@
 
 AI エージェントに渡すのは、必要な鍵を 1 本だけ。保管庫を丸ごと預ける必要はありません。
 
+Keymaker は [vstack](https://github.com/vincentkoc/vstack) の一部です。
+
 [![継続的インテグレーション](https://github.com/vincentkoc/keymaker/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vincentkoc/keymaker/actions/workflows/ci.yml)
 [![MIT ライセンス](https://img.shields.io/badge/license-MIT-24634f)](../../LICENSE)
 [![スポンサーになる](https://img.shields.io/badge/Sponsor-vincentkoc-bd4574)](https://github.com/sponsors/vincentkoc)
