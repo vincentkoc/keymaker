@@ -3,7 +3,7 @@
 
 Machine-checked theorems mirroring `src/policy.rs`, `src/env_scrub.rs`,
 `src/crypto_policy.rs`, `src/store.rs`, and `src/backends/mod.rs`.
-Zero `sorry`, zero custom axioms.
+These are policy models. The Rust implementation is exercised separately.
 -/
 
 namespace Keymaker
@@ -30,6 +30,12 @@ theorem vault_pinning_non_escape (p : ProfilePolicy) (r : SecretRef) :
   unfold allowRef at h
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
   exact ⟨h.1.1.2, h.1.1.1⟩
+
+theorem allow_ref_iff (p : ProfilePolicy) (r : SecretRef) :
+    allowRef p r = true ↔
+      r.scheme = p.scheme ∧ r.vault ∈ p.pinnedVaults ∧
+        r.item.isEmpty = false ∧ r.field.isEmpty = false := by
+  simp [allowRef, Bool.and_assoc]
 
 theorem unpinned_vault_always_refused (p : ProfilePolicy) (r : SecretRef)
     (h : r.vault ∉ p.pinnedVaults) : allowRef p r = false := by
@@ -63,27 +69,49 @@ theorem ambient_alone_always_refuses (useRuntime hasAmbient : Bool) :
     resolveToken useRuntime false false hasAmbient = .refused := by
   cases useRuntime <;> simp [resolveToken]
 
-/-- 3. Environment scrubbing completeness -/
+theorem runtime_mode_uses_only_runtime_token (hasProfile hasRuntime hasAmbient : Bool) :
+    resolveToken true hasProfile hasRuntime hasAmbient =
+      if hasRuntime then .ok .explicitRuntimeEnv else .refused := by
+  rfl
+
+theorem store_mode_uses_only_profile_token (hasProfile hasRuntime hasAmbient : Bool) :
+    resolveToken false hasProfile hasRuntime hasAmbient =
+      if hasProfile then .ok .profileStore else .refused := by
+  rfl
+
+/-- 3. Environment scrubbing policy. String.toUpper and toLower fold ASCII. -/
+def blockedKeyPrefixes : List String :=
+  ["OP_", "KEYMAKER_TOKEN_", "FLEET_OP_TOKEN_", "BW_", "BWS_", "VAULT_TOKEN",
+    "VAULT_ADDR", "SOPS_AGE_KEY"]
+
+def blockedValuePrefixes : List String :=
+  ["op://", "bws://", "bw://", "vault://", "sops://"]
+
 def isBlockedEnvKey (k : String) : Bool :=
-  k.startsWith "OP_" || k.startsWith "KEYMAKER_TOKEN_" ||
-  k.startsWith "FLEET_OP_TOKEN_" || k.startsWith "BW_" ||
-  k.startsWith "BWS_" || k.startsWith "VAULT_TOKEN"
+  blockedKeyPrefixes.any (fun p => k.toUpper.startsWith p)
 
 def isBlockedEnvVal (v : String) : Bool :=
-  v.startsWith "op://" || v.startsWith "bws://" ||
-  v.startsWith "bw://" || v.startsWith "vault://" || v.startsWith "sops://"
+  blockedValuePrefixes.any (fun p => v.toLower.startsWith p)
 
 def scrubEnv (env : List (String × String)) : List (String × String) :=
   env.filter (fun kv => !(isBlockedEnvKey kv.1 || isBlockedEnvVal kv.2))
 
+theorem mem_scrub_env_iff (env : List (String × String)) (k v : String) :
+    (k, v) ∈ scrubEnv env ↔
+      (k, v) ∈ env ∧ isBlockedEnvKey k = false ∧ isBlockedEnvVal v = false := by
+  simp [scrubEnv, List.mem_filter]
+
 theorem scrub_env_removes_all_blocked (env : List (String × String)) (k v : String) :
-    (k, v) ∈ scrubEnv env → isBlockedEnvKey k = false ∧ isBlockedEnvVal v = false := by
-  intro h
-  unfold scrubEnv at h
-  rw [List.mem_filter] at h
-  have hclean := h.2
-  simp only [Bool.not_eq_true', Bool.or_eq_false_iff] at hclean
-  exact hclean
+    (k, v) ∈ scrubEnv env → isBlockedEnvKey k = false ∧ isBlockedEnvVal v = false :=
+  fun h => ((mem_scrub_env_iff env k v).mp h).2
+
+theorem scrub_env_idempotent (env : List (String × String)) :
+    scrubEnv (scrubEnv env) = scrubEnv env := by
+  simp [scrubEnv, List.filter_filter]
+
+#guard isBlockedEnvKey "vAuLt_AdDr"
+#guard isBlockedEnvKey "sOpS_aGe_KeY_fIlE"
+#guard isBlockedEnvVal "BwS://project/secret"
 
 /-- 4. Uncertain mutation safety (never retry on timeout/unknown) -/
 inductive MutationOutcome where
@@ -118,6 +146,10 @@ def atomicProvision (slot : TokenSlot) (candidate : String) (verified : Bool) : 
 
 theorem failed_provision_preserves_prior_token (slot : TokenSlot) (candidate : String) :
     atomicProvision slot candidate false = slot := by
+  rfl
+
+theorem verified_provision_selects_candidate (slot : TokenSlot) (candidate : String) :
+    atomicProvision slot candidate true = { activeToken := some candidate } := by
   rfl
 
 /-- 6. Weak SSH key & cipher rejection -/

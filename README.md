@@ -101,7 +101,7 @@ CI tests Rust on Linux, macOS and Windows. The [Lean 4 proofs](proofs/Keymaker/S
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test --all-targets
-(cd proofs && lake build)
+(cd proofs && lake build && lake env lean CheckAxioms.lean)
 ```
 
 ## Why Keymaker?
