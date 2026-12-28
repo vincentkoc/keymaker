@@ -503,7 +503,7 @@ fn doc_backup_idempotent_verify_only_conflict_and_uncertain_failure() {
         &format!(
             r#"#!/usr/bin/env python3
 import json, os, sys
-state_path = {state_path!r}
+state_path = {state_path:?}
 docs = json.load(open(state_path))
 args = sys.argv[1:]
 if args[:2] == ['item', 'list']:
