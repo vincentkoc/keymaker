@@ -48,3 +48,4 @@ jobs:
         run: |
           lake build
           lake env lean CheckAxioms.lean
+          lake env lean --run CheckPolicyCases.lean ../tests/fixtures/policy.tsv

@@ -93,6 +93,17 @@ def isBlockedEnvKey (k : String) : Bool :=
 def isBlockedEnvVal (v : String) : Bool :=
   blockedValuePrefixes.any (fun p => v.toLower.startsWith p)
 
+def allowEnvPair (bootstrapNames : List String) (key value : String) : Bool :=
+  !(isBlockedEnvKey key || isBlockedEnvVal value ||
+    bootstrapNames.any (fun name => key.toUpper == name.toUpper))
+
+theorem configured_bootstrap_always_dropped (names : List String) (key value name : String)
+    (member : name ∈ names) (sameName : key.toUpper = name.toUpper) :
+    allowEnvPair names key value = false := by
+  have found : names.any (fun candidate => key.toUpper == candidate.toUpper) = true :=
+    List.any_eq_true.mpr ⟨name, member, by simp [sameName]⟩
+  simp [allowEnvPair, found]
+
 def scrubEnv (env : List (String × String)) : List (String × String) :=
   env.filter (fun kv => !(isBlockedEnvKey kv.1 || isBlockedEnvVal kv.2))
 

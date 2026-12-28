@@ -1,0 +1,10 @@
+env	TEAM_TOKEN	TEAM_TOKEN	fixture-token	drop
+env	team_token,OTHER_TOKEN	TeAm_ToKeN	fixture-token	drop
+env	team_token,OTHER_TOKEN	OTHER_TOKEN	fixture-token	drop
+env	TEAM_TOKEN	TEAM_TOKEN_PATH	fixture-path	keep
+env		bAo_ToKeN	fixture-token	drop
+env		USER_VARIABLE	KeePass://example#entry:Password	drop
+env		PATH	ordinary	keep
+mutation	confirmed	finish
+mutation	failed-before-write	refuse
+mutation	uncertain-timeout	stop
