@@ -90,7 +90,7 @@ keymaker ssh-agent builder -- git ls-remote builder:team/app.git
 
 For 1Password, pin the 26-character lowercase alphanumeric vault ID, not its display name.
 
-Use `keymaker doctor` for diagnostics and `keymaker lookup --help` for metadata searches. For file storage, `keymaker provision build --store file --stdin` reads a token from a private pipe. Never put a token on the command line. If a write returns exit code `3`, check the result before retrying.
+Use `keymaker doctor` for diagnostics and `keymaker lookup --help` for metadata searches. For file storage, `keymaker provision build --store file --stdin` reads a token from a private pipe. Never put a token on the command line. If a write returns exit code `3`, check the result before retrying. Run document backups for each vault and title through a single Keymaker config directory on one host. Local processes serialize writes using that directory. Coordinate writers externally when multiple config directories or hosts share a vault and title.
 
 See the [profile fields](src/config.rs) and the [backend specification](docs/BACKEND-SPEC.md) for configuration and implementation details.
 
