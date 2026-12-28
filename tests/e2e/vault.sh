@@ -23,7 +23,7 @@ export KEYMAKER_E2E_VAULT_CONTAINER="$container" KEYMAKER_E2E_VAULT_CLI="$cli"
 
 cat > "$work/provider" <<'SH'
 #!/usr/bin/env bash
-exec docker exec -i -e VAULT_ADDR -e VAULT_TOKEN "$KEYMAKER_E2E_VAULT_CONTAINER" "$KEYMAKER_E2E_VAULT_CLI" "$@"
+exec docker exec -i -e VAULT_ADDR -e VAULT_TOKEN -e BAO_ADDR -e BAO_TOKEN "$KEYMAKER_E2E_VAULT_CONTAINER" "$KEYMAKER_E2E_VAULT_CLI" "$@"
 SH
 chmod +x "$work/provider"
 export VAULT_TOKEN=fixture-root
@@ -49,6 +49,8 @@ path "secret/metadata/*" {
 HCL
 token=$("$work/provider" token create -policy=fixture -field=token -ttl=5m)
 
+# OpenBao prefers these native variables over its VAULT_ compatibility variables.
+export BAO_ADDR=http://127.0.0.1:1 BAO_TOKEN=ambient-openbao-token
 export KEYMAKER_CONFIG_DIR="$work/keymaker"
 export KEYMAKER_SSH_CONFIG="$work/no-ssh-config"
 mkdir -p "$KEYMAKER_CONFIG_DIR"
@@ -90,6 +92,8 @@ fi
 "$keymaker" run fixture --key FIXTURE_VALUE -- sh -ec '
   test "$FIXTURE_VALUE" = fixture-vault-value
   test -z "${VAULT_TOKEN+x}"
+  test -z "${BAO_TOKEN+x}"
+  test -z "${BAO_ADDR+x}"
 '
 if "$keymaker" run fixture --env FIXTURE_VALUE=vault://other/fixture#password -- true; then
   echo "accepted a reference outside the pinned mount" >&2
