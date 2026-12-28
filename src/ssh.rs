@@ -9,7 +9,7 @@ use std::path::Path;
 use {
     crate::backends::{backend_for, BackendContext},
     crate::config::SshTargetConfig,
-    crate::crypto_policy::{hardened_ssh_options, validate_ssh_pubkey},
+    crate::crypto_policy::{hardened_ssh_options_with_kex, validate_ssh_pubkey, HARDENED_KEX},
     crate::env_scrub::clean_process_env_excluding,
     crate::policy::check_ref,
     crate::store::load_profile_token,
@@ -129,7 +129,12 @@ fn with_agent(
     cfg: &KeymakerConfig,
     target: &SshTargetConfig,
     use_runtime_env: bool,
-    run: impl FnOnce(&ScopedAgent, &str, BTreeMap<String, String>) -> Result<i32, KeymakerError>,
+    run: impl FnOnce(
+        &BackendContext,
+        &ScopedAgent,
+        &str,
+        BTreeMap<String, String>,
+    ) -> Result<i32, KeymakerError>,
 ) -> Result<i32, KeymakerError> {
     let profile = cfg.get_profile(&target.profile)?;
     let backend = backend_for(&profile.backend)?;
@@ -215,7 +220,7 @@ fn with_agent(
         agent.socket().to_string_lossy().into_owned(),
     );
     child_env.insert("SSH_AGENT_PID".into(), agent.child.id().to_string());
-    run(&agent, loaded, child_env)
+    run(&ctx, &agent, loaded, child_env)
 }
 
 #[cfg(unix)]
@@ -240,7 +245,7 @@ pub fn run_with_ephemeral_agent(
         KeymakerError::Refusal("missing command to run under ephemeral ssh-agent".into())
     })?;
     let target = resolve_target(cfg, target_name)?;
-    with_agent(root, cfg, target, use_runtime_env, |_, _, env| {
+    with_agent(root, cfg, target, use_runtime_env, |_, _, _, env| {
         run_command(Command::new(program).args(args), env)
     })
 }
@@ -269,12 +274,34 @@ pub fn run_hardened_ssh(
         cfg,
         target,
         use_runtime_env,
-        |agent, identity, env| {
+        |ctx, agent, identity, env| {
+            let supported_kex = ctx.read_command(
+                ctx.command(&ssh_bin).args(["-Q", "kex"]),
+                "OpenSSH algorithm query",
+                None,
+            )?;
+            let supported_kex = std::str::from_utf8(&supported_kex).map_err(|_| {
+                KeymakerError::Backend("OpenSSH returned invalid algorithm names".into())
+            })?;
+            let kex = HARDENED_KEX
+                .split(',')
+                .filter(|candidate| {
+                    supported_kex
+                        .lines()
+                        .any(|supported| supported == *candidate)
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            if kex.is_empty() {
+                return Err(KeymakerError::Refusal(
+                    "OpenSSH supports none of the approved key exchange algorithms".into(),
+                ));
+            }
             let public_file = agent.dir.path().join("identity.pub");
             std::fs::write(&public_file, format!("{identity}\n"))?;
             let mut cmd = Command::new(ssh_bin);
             cmd.args(["-F", "/dev/null"])
-                .args(hardened_ssh_options())
+                .args(hardened_ssh_options_with_kex(&kex))
                 .args([
                     "-o",
                     "ForwardAgent=no",

@@ -140,11 +140,15 @@ pub fn audit_ssh_config_text(path_label: &str, text: &str) -> Vec<CryptoFinding>
 }
 
 pub fn hardened_ssh_options() -> Vec<String> {
+    hardened_ssh_options_with_kex(HARDENED_KEX)
+}
+
+pub(crate) fn hardened_ssh_options_with_kex(kex: &str) -> Vec<String> {
     vec![
         "-o".into(),
         format!("Ciphers={HARDENED_CIPHERS}"),
         "-o".into(),
-        format!("KexAlgorithms={HARDENED_KEX}"),
+        format!("KexAlgorithms={kex}"),
         "-o".into(),
         format!("MACs={HARDENED_MACS}"),
         "-o".into(),

@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 
 keymaker=${1:-target/debug/keymaker}
-work=$(mktemp -d)
+work=$(mktemp -d "$HOME/keymaker-ssh.XXXXXXXX")
 server=
 cleanup() {
   if [[ -n "$server" ]]; then
