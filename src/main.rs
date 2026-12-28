@@ -1,0 +1,273 @@
+use clap::Parser;
+use keymaker::backends::{backend_for, BackendContext, DocBackupRequest, DoctorFinding};
+use keymaker::cli::{Cli, Commands};
+use keymaker::config::KeymakerConfig;
+use keymaker::crypto_policy::{audit_ssh_config_text, CryptoFinding};
+use keymaker::env_scrub::clean_process_env;
+use keymaker::error::KeymakerError;
+use keymaker::policy::{check_ref, is_valid_env_name};
+use keymaker::ssh::{query_ssh_target, run_hardened_ssh, run_with_ephemeral_agent};
+use keymaker::store::{load_profile_token, provision_file_token, token_file_path};
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use zeroize::Zeroizing;
+
+#[derive(Serialize)]
+struct StatusOutput {
+    config_root: String,
+    profiles: BTreeMap<String, ProfileStatus>,
+    ssh_targets: Vec<String>,
+    crypto_findings: Vec<CryptoFinding>,
+}
+
+#[derive(Serialize)]
+struct ProfileStatus {
+    backend: String,
+    offline_capable: bool,
+    token_store: String,
+    vault_count: usize,
+    keys: Vec<String>,
+    token_present: bool,
+}
+
+fn scan_local_ssh_config() -> Vec<CryptoFinding> {
+    let ssh_cfg = std::env::var("KEYMAKER_SSH_CONFIG")
+        .ok()
+        .map(PathBuf::from)
+        .or_else(|| std::env::var("HOME").ok().map(|h| PathBuf::from(h).join(".ssh/config")));
+    let Some(path) = ssh_cfg else { return vec![]; };
+    match std::fs::read_to_string(&path) {
+        Ok(text) => audit_ssh_config_text(&path.display().to_string(), &text),
+        Err(_) => vec![],
+    }
+}
+
+fn execute(cli: Cli) -> Result<i32, KeymakerError> {
+    let (root, cfg) = KeymakerConfig::load_default()?;
+    match cli.command {
+        Commands::Run { profile, keys, envs, runtime_token, cmd } => {
+            let p = cfg.get_profile(&profile)?;
+            let backend = backend_for(&p.backend)?;
+            let policy = p.policy(backend.scheme());
+
+            let mut requested: Vec<(String, keymaker::policy::SecretRef)> = Vec::new();
+            for key_name in &keys {
+                if !is_valid_env_name(key_name) {
+                    return Err(KeymakerError::Refusal(format!("invalid key name '{key_name}'")));
+                }
+                let raw_ref = p.keys.get(key_name).ok_or_else(|| {
+                    KeymakerError::Refusal(format!("key '{key_name}' is not registered in profile '{profile}'"))
+                })?;
+                let parsed = backend.parse_ref(raw_ref)?;
+                check_ref(&policy, &parsed)?;
+                requested.push((key_name.clone(), parsed));
+            }
+            for spec in &envs {
+                let (env_k, raw_ref) = spec.split_once('=').ok_or_else(|| {
+                    KeymakerError::Refusal("--env must be formatted as NAME=uri".into())
+                })?;
+                if !is_valid_env_name(env_k) {
+                    return Err(KeymakerError::Refusal(format!("invalid env var name '{env_k}'")));
+                }
+                let parsed = backend.parse_ref(raw_ref)?;
+                check_ref(&policy, &parsed)?;
+                requested.push((env_k.to_string(), parsed));
+            }
+
+            let token = load_profile_token(&root, &profile, p, runtime_token)?;
+            let ctx = BackendContext {
+                profile_name: profile.clone(),
+                token,
+                binary_override: p.binary.clone(),
+                timeout_secs: 45,
+            };
+            let mut child_env = clean_process_env();
+            let mut resolved_secrets: Vec<(String, Zeroizing<String>)> = Vec::new();
+            for (k, r) in &requested {
+                let val = backend.resolve(&ctx, r)?;
+                resolved_secrets.push((k.clone(), val));
+            }
+            for (k, v) in &resolved_secrets {
+                child_env.insert(k.clone(), v.as_str().to_string());
+            }
+            let status = Command::new(&cmd[0])
+                .args(&cmd[1..])
+                .env_clear()
+                .envs(child_env)
+                .status()
+                .map_err(|e| KeymakerError::Backend(format!("failed to exec '{}': {e}", cmd[0])))?;
+            Ok(status.code().unwrap_or(1))
+        }
+        Commands::SshAgent { target, runtime_token, cmd } => {
+            run_with_ephemeral_agent(&root, &cfg, &target, runtime_token, &cmd)
+        }
+        Commands::Ssh { target, runtime_token, cmd } => {
+            run_hardened_ssh(&root, &cfg, &target, runtime_token, &cmd)
+        }
+        Commands::SshTarget { target } => {
+            let out = query_ssh_target(&cfg, &target);
+            println!("{}", serde_json::to_string_pretty(&out).unwrap());
+            Ok(0)
+        }
+        Commands::Lookup { profile, vault, query, item, runtime_token } => {
+            let p = cfg.get_profile(&profile)?;
+            let backend = backend_for(&p.backend)?;
+            let chosen_vault = match vault {
+                Some(v) => v,
+                None if p.vaults.len() == 1 => p.vaults[0].clone(),
+                None => {
+                    return Err(KeymakerError::Refusal(
+                        "profile pins multiple vaults; pass --vault explicitly".into(),
+                    ))
+                }
+            };
+            if !p.vaults.contains(&chosen_vault) {
+                return Err(KeymakerError::Refusal(
+                    "requested --vault is not in this profile's pinned vaults".into(),
+                ));
+            }
+            let token = load_profile_token(&root, &profile, p, runtime_token)?;
+            let ctx = BackendContext {
+                profile_name: profile.clone(),
+                token,
+                binary_override: p.binary.clone(),
+                timeout_secs: 45,
+            };
+            let res = backend.lookup(&ctx, &chosen_vault, query.as_deref(), item.as_deref())?;
+            println!("{}", serde_json::to_string_pretty(&res).unwrap());
+            Ok(0)
+        }
+        Commands::Provision { profile, store, stdin } => {
+            if !stdin {
+                return Err(KeymakerError::Refusal(
+                    "non-interactive provisioning requires --stdin from a private pipe".into(),
+                ));
+            }
+            if store != "file" {
+                return Err(KeymakerError::Refusal(format!(
+                    "provision currently supports --store file (got '{store}')"
+                )));
+            }
+            let p = cfg.get_profile(&profile)?;
+            let backend = backend_for(&p.backend)?;
+            let mut buf = String::new();
+            std::io::stdin().read_to_string(&mut buf)?;
+            let candidate = Zeroizing::new(buf);
+            provision_file_token(&root, &profile, candidate, |tok| {
+                let ctx = BackendContext {
+                    profile_name: profile.clone(),
+                    token: Zeroizing::new(tok.to_string()),
+                    binary_override: p.binary.clone(),
+                    timeout_secs: 45,
+                };
+                backend.verify_vaults(&ctx, &p.vaults)
+            })?;
+            println!("{}", serde_json::json!({"profile": profile, "store": store, "status": "provisioned"}));
+            Ok(0)
+        }
+        Commands::DocBackup { profile, vault, title, source, verify_only, runtime_token } => {
+            let p = cfg.get_profile(&profile)?;
+            if !p.vaults.contains(&vault) {
+                return Err(KeymakerError::Refusal(
+                    "document vault must be one of this profile's pinned vaults".into(),
+                ));
+            }
+            let backend = backend_for(&p.backend)?;
+            let token = load_profile_token(&root, &profile, p, runtime_token)?;
+            let ctx = BackendContext {
+                profile_name: profile.clone(),
+                token,
+                binary_override: p.binary.clone(),
+                timeout_secs: 45,
+            };
+            let out = backend.doc_backup(&ctx, &DocBackupRequest {
+                vault,
+                title,
+                source_path: source,
+                verify_only,
+            })?;
+            println!("{}", serde_json::to_string_pretty(&out).unwrap());
+            Ok(0)
+        }
+        Commands::Status => {
+            let mut profiles = BTreeMap::new();
+            for (name, p) in &cfg.profiles {
+                let offline = backend_for(&p.backend).map(|b| b.supports_offline()).unwrap_or(false);
+                let present = match p.token_store.as_str() {
+                    "file" => token_file_path(&root, name).is_file(),
+                    "none" => true,
+                    _ => false,
+                };
+                profiles.insert(
+                    name.clone(),
+                    ProfileStatus {
+                        backend: p.backend.clone(),
+                        offline_capable: offline,
+                        token_store: p.token_store.clone(),
+                        vault_count: p.vaults.len(),
+                        keys: p.keys.keys().cloned().collect(),
+                        token_present: present,
+                    },
+                );
+            }
+            let out = StatusOutput {
+                config_root: root.display().to_string(),
+                profiles,
+                ssh_targets: cfg.ssh_targets.keys().cloned().collect(),
+                crypto_findings: scan_local_ssh_config(),
+            };
+            println!("{}", serde_json::to_string_pretty(&out).unwrap());
+            Ok(0)
+        }
+        Commands::Doctor => {
+            let findings = run_doctor(&root, &cfg);
+            let has_errors = findings.iter().any(|f| f.severity == "error");
+            println!("{}", serde_json::to_string_pretty(&findings).unwrap());
+            Ok(if has_errors { 1 } else { 0 })
+        }
+    }
+}
+
+fn run_doctor(root: &Path, cfg: &KeymakerConfig) -> Vec<DoctorFinding> {
+    let mut findings = vec![DoctorFinding {
+        severity: "ok".into(),
+        component: "config".into(),
+        detail: format!("protected config loaded from {}", root.display()),
+    }];
+    for (name, p) in &cfg.profiles {
+        if let Ok(backend) = backend_for(&p.backend) {
+            let ctx = BackendContext {
+                profile_name: name.clone(),
+                token: Zeroizing::new(String::new()),
+                binary_override: p.binary.clone(),
+                timeout_secs: 10,
+            };
+            findings.extend(backend.doctor(&ctx));
+        }
+    }
+    for cf in scan_local_ssh_config() {
+        findings.push(DoctorFinding {
+            severity: match cf.severity {
+                keymaker::crypto_policy::Severity::Error => "error".into(),
+                keymaker::crypto_policy::Severity::Warn => "warn".into(),
+            },
+            component: format!("crypto:{}", cf.subject),
+            detail: cf.detail,
+        });
+    }
+    findings
+}
+
+fn main() {
+    let cli = Cli::parse();
+    match execute(cli) {
+        Ok(code) => std::process::exit(code),
+        Err(err) => {
+            eprintln!("keymaker: {err}");
+            std::process::exit(err.exit_code());
+        }
+    }
+}

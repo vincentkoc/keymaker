@@ -1,0 +1,94 @@
+//! Pluggable VaultBackend interface. See `docs/BACKEND-SPEC.md`.
+
+pub mod onepassword;
+
+use crate::error::KeymakerError;
+use crate::policy::SecretRef;
+use serde::Serialize;
+use std::path::PathBuf;
+use zeroize::Zeroizing;
+
+pub struct BackendContext {
+    pub profile_name: String,
+    pub token: Zeroizing<String>,
+    pub binary_override: Option<String>,
+    pub timeout_secs: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LookupItem {
+    pub id: String,
+    pub title: String,
+    pub vault: String,
+    pub category: String,
+    pub field_labels: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LookupResult {
+    pub backend: String,
+    pub vault: String,
+    pub items: Vec<LookupItem>,
+}
+
+pub struct DocBackupRequest {
+    pub vault: String,
+    pub title: String,
+    pub source_path: PathBuf,
+    pub verify_only: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DocBackupStatus {
+    Created,
+    AlreadyVerified,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DocBackupOutcome {
+    pub status: DocBackupStatus,
+    pub vault: String,
+    pub title: String,
+    pub item_id: String,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DoctorFinding {
+    pub severity: String,
+    pub component: String,
+    pub detail: String,
+}
+
+pub trait VaultBackend: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn scheme(&self) -> &'static str;
+    fn supports_offline(&self) -> bool;
+    fn parse_ref(&self, raw: &str) -> Result<SecretRef, KeymakerError>;
+    fn verify_vaults(&self, ctx: &BackendContext, vaults: &[String]) -> Result<(), KeymakerError>;
+    fn resolve(&self, ctx: &BackendContext, reference: &SecretRef) -> Result<Zeroizing<String>, KeymakerError>;
+    fn lookup(
+        &self,
+        ctx: &BackendContext,
+        vault: &str,
+        query: Option<&str>,
+        item: Option<&str>,
+    ) -> Result<LookupResult, KeymakerError>;
+    fn doc_backup(&self, _ctx: &BackendContext, _req: &DocBackupRequest) -> Result<DocBackupOutcome, KeymakerError> {
+        Err(KeymakerError::Refusal(format!(
+            "backend '{}' does not support document backup",
+            self.name()
+        )))
+    }
+    fn doctor(&self, ctx: &BackendContext) -> Vec<DoctorFinding>;
+}
+
+pub fn backend_for(name: &str) -> Result<Box<dyn VaultBackend>, KeymakerError> {
+    match name {
+        "1password" | "op" => Ok(Box::new(onepassword::OnePasswordBackend)),
+        other => Err(KeymakerError::Refusal(format!(
+            "unsupported vault backend '{other}'"
+        ))),
+    }
+}
