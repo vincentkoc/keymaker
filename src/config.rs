@@ -1,0 +1,169 @@
+use crate::error::KeymakerError;
+use crate::fs_guard::{default_config_root, read_private_file};
+use crate::policy::{is_valid_env_name, is_valid_profile_name, ProfilePolicy};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct KeymakerConfig {
+    #[serde(default = "default_version")]
+    pub version: u32,
+    #[serde(default)]
+    pub machine_id: Option<String>,
+    #[serde(default)]
+    pub profiles: BTreeMap<String, ProfileConfig>,
+    #[serde(default)]
+    pub ssh_targets: BTreeMap<String, SshTargetConfig>,
+}
+
+fn default_version() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ProfileConfig {
+    pub backend: String,
+    pub vaults: Vec<String>,
+    #[serde(default = "default_token_store")]
+    pub token_store: String,
+    #[serde(default)]
+    pub runtime_env: Option<String>,
+    #[serde(default)]
+    pub binary: Option<String>,
+    #[serde(default)]
+    pub keys: BTreeMap<String, String>,
+}
+
+fn default_token_store() -> String {
+    "file".into()
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct SshTargetConfig {
+    pub profile: String,
+    pub key_ref: String,
+    #[serde(default)]
+    pub public_key_ref: Option<String>,
+    pub host: String,
+    #[serde(default)]
+    pub user: Option<String>,
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default = "default_ttl")]
+    pub ttl_seconds: u32,
+    #[serde(default)]
+    pub fixed_command: Option<String>,
+}
+
+fn default_ttl() -> u32 {
+    300
+}
+
+impl KeymakerConfig {
+    pub fn load_default() -> Result<(PathBuf, Self), KeymakerError> {
+        let root = default_config_root()?;
+        let cfg = Self::load_from_root(&root)?;
+        Ok((root, cfg))
+    }
+
+    pub fn load_from_root(root: &Path) -> Result<Self, KeymakerError> {
+        let path = root.join("profiles.toml");
+        let bytes = read_private_file(&path)?;
+        let text = String::from_utf8(bytes)
+            .map_err(|_| KeymakerError::Refusal("profiles.toml is not valid UTF-8".into()))?;
+        let cfg: Self = toml::from_str(&text)
+            .map_err(|e| KeymakerError::Refusal(format!("invalid profiles.toml: {e}")))?;
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    pub fn validate(&self) -> Result<(), KeymakerError> {
+        if self.version != 1 {
+            return Err(KeymakerError::Refusal(format!(
+                "unsupported profiles.toml version {}; expected 1",
+                self.version
+            )));
+        }
+        if let Some(expected_host) = &self.machine_id {
+            let actual = current_hostname()?;
+            if actual != *expected_host {
+                return Err(KeymakerError::Refusal(format!(
+                    "machine binding mismatch: config expects '{expected_host}', host is '{actual}'"
+                )));
+            }
+        }
+        for (name, p) in &self.profiles {
+            if !is_valid_profile_name(name) {
+                return Err(KeymakerError::Refusal(format!("invalid profile name '{name}'")));
+            }
+            if p.vaults.is_empty() || p.vaults.iter().any(|v| v.trim().is_empty()) {
+                return Err(KeymakerError::Refusal(format!(
+                    "profile '{name}' must pin at least one non-empty vault"
+                )));
+            }
+            for key_name in p.keys.keys() {
+                if !is_valid_env_name(key_name) {
+                    return Err(KeymakerError::Refusal(format!(
+                        "profile '{name}' has invalid env key name '{key_name}'"
+                    )));
+                }
+            }
+        }
+        for (tname, target) in &self.ssh_targets {
+            if !self.profiles.contains_key(&target.profile) {
+                return Err(KeymakerError::Refusal(format!(
+                    "ssh target '{tname}' references unknown profile '{}'",
+                    target.profile
+                )));
+            }
+            if target.host.trim().is_empty() {
+                return Err(KeymakerError::Refusal(format!("ssh target '{tname}' has empty host")));
+            }
+            if target.ttl_seconds == 0 || target.ttl_seconds > 3600 {
+                return Err(KeymakerError::Refusal(format!(
+                    "ssh target '{tname}' ttl_seconds must be in 1..=3600"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn get_profile(&self, name: &str) -> Result<&ProfileConfig, KeymakerError> {
+        if !is_valid_profile_name(name) {
+            return Err(KeymakerError::Refusal(format!("invalid profile name '{name}'")));
+        }
+        self.profiles
+            .get(name)
+            .ok_or_else(|| KeymakerError::Refusal(format!("unknown credential profile '{name}'")))
+    }
+}
+
+impl ProfileConfig {
+    pub fn policy(&self, scheme: &str) -> ProfilePolicy {
+        ProfilePolicy {
+            scheme: scheme.to_string(),
+            pinned_vaults: self.vaults.clone(),
+        }
+    }
+}
+
+pub fn current_hostname() -> Result<String, KeymakerError> {
+    if let Ok(over) = std::env::var("KEYMAKER_TEST_HOSTNAME") {
+        return Ok(over);
+    }
+    #[cfg(unix)]
+    {
+        let mut buf = [0u8; 256];
+        let rc = unsafe { libc::gethostname(buf.as_mut_ptr() as *mut libc::c_char, buf.len()) };
+        if rc != 0 {
+            return Err(KeymakerError::Refusal("cannot determine local hostname".into()));
+        }
+        let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        Ok(String::from_utf8_lossy(&buf[..len]).trim().to_string())
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(std::env::var("COMPUTERNAME").unwrap_or_else(|_| "unknown".into()))
+    }
+}
