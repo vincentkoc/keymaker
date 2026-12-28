@@ -6,6 +6,8 @@ pub mod keepass;
 pub mod onepassword;
 pub mod sops_age;
 
+mod process;
+
 use crate::config::KeymakerConfig;
 use crate::env_scrub::provider_command;
 use crate::error::KeymakerError;
@@ -14,6 +16,7 @@ use serde::Serialize;
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::Duration;
 use zeroize::Zeroizing;
 
 pub struct BackendContext {
@@ -47,6 +50,21 @@ impl BackendContext {
 
     pub(crate) fn command(&self, binary: impl AsRef<OsStr>) -> Command {
         provider_command(binary, &self.bootstrap_env_names)
+    }
+    pub(crate) fn read_command(
+        &self,
+        command: &mut Command,
+        provider: &str,
+        input: Option<&[u8]>,
+    ) -> Result<Zeroizing<Vec<u8>>, KeymakerError> {
+        process::capture(
+            command,
+            Duration::from_secs(self.timeout_secs.max(1)),
+            process::DEFAULT_OUTPUT_LIMIT,
+            input,
+            provider,
+            false,
+        )
     }
 }
 

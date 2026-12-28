@@ -1,5 +1,6 @@
 //! 1Password (`op`) CLI backend implementing `VaultBackend`.
 
+use super::process;
 use crate::backends::{
     BackendContext, DocBackupOutcome, DocBackupRequest, DocBackupStatus, DoctorFinding, LookupItem,
     LookupResult, VaultBackend,
@@ -9,9 +10,7 @@ use crate::fs_guard::read_private_file;
 use crate::policy::{is_valid_op_vault_id, SecretRef};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::io::Write;
-use std::process::Stdio;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use zeroize::Zeroizing;
 
 pub struct OnePasswordBackend;
@@ -41,54 +40,20 @@ impl OnePasswordBackend {
         }
         let mut cmd = ctx.command(Self::op_bin(ctx));
         cmd.args(args)
-            .env("OP_SERVICE_ACCOUNT_TOKEN", ctx.token.as_str())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        if stdin_bytes.is_some() {
-            cmd.stdin(Stdio::piped());
+            .env("OP_SERVICE_ACCOUNT_TOKEN", ctx.token.as_str());
+        let limit = if args.starts_with(&["document", "get"]) {
+            process::DOCUMENT_OUTPUT_LIMIT
         } else {
-            cmd.stdin(Stdio::null());
-        }
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| KeymakerError::Backend(format!("failed to launch 1Password CLI: {e}")))?;
-        if let Some(bytes) = stdin_bytes {
-            if let Some(mut sin) = child.stdin.take() {
-                sin.write_all(bytes)?;
-            }
-        }
-        let deadline = Instant::now() + Duration::from_secs(ctx.timeout_secs.max(1));
-        loop {
-            match child.try_wait()? {
-                Some(status) => {
-                    let out = child.wait_with_output()?;
-                    if !status.success() {
-                        if uncertain_on_timeout {
-                            return Err(KeymakerError::Uncertain(
-                                "1Password mutation exited non-zero (CLI output suppressed; inspect vault before retrying)".into(),
-                            ));
-                        }
-                        return Err(KeymakerError::Backend(
-                            "1Password CLI command failed (output suppressed to prevent secret leaks)".into(),
-                        ));
-                    }
-                    return Ok(Zeroizing::new(out.stdout));
-                }
-                None => {
-                    if Instant::now() >= deadline {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        if uncertain_on_timeout {
-                            return Err(KeymakerError::Uncertain(
-                                "1Password mutation timed out; outcome is uncertain and must not be retried blindly".into(),
-                            ));
-                        }
-                        return Err(KeymakerError::Backend("1Password CLI timed out".into()));
-                    }
-                    std::thread::sleep(Duration::from_millis(25));
-                }
-            }
-        }
+            process::DEFAULT_OUTPUT_LIMIT
+        };
+        process::capture(
+            &mut cmd,
+            Duration::from_secs(ctx.timeout_secs.max(1)),
+            limit,
+            stdin_bytes,
+            "1Password CLI",
+            uncertain_on_timeout,
+        )
     }
 }
 
@@ -346,9 +311,9 @@ impl VaultBackend for OnePasswordBackend {
 
     fn doctor(&self, ctx: &BackendContext) -> Vec<DoctorFinding> {
         let bin = Self::op_bin(ctx);
-        match ctx.command(&bin).arg("--version").output() {
-            Ok(out) if out.status.success() => {
-                let ver = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        match ctx.read_command(ctx.command(&bin).arg("--version"), "1Password CLI", None) {
+            Ok(out) => {
+                let ver = String::from_utf8_lossy(&out).trim().to_string();
                 vec![DoctorFinding {
                     severity: "ok".into(),
                     component: "backend:1password".into(),

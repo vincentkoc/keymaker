@@ -5,7 +5,6 @@ use crate::error::KeymakerError;
 use crate::policy::SecretRef;
 use serde_json::Value;
 use std::path::Path;
-use std::process::Stdio;
 use zeroize::Zeroizing;
 
 pub struct SopsAgeBackend;
@@ -29,24 +28,14 @@ impl SopsAgeBackend {
             ));
         }
         let mut cmd = ctx.command(Self::sops_bin(ctx));
-        cmd.args(["-d", "--output-type", "json", vault_file])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        cmd.args(["-d", "--output-type", "json", vault_file]);
         if Path::new(ctx.token.as_str()).is_file() {
             cmd.env("SOPS_AGE_KEY_FILE", ctx.token.as_str());
         } else {
             cmd.env("SOPS_AGE_KEY", ctx.token.as_str());
         }
-        let out = cmd
-            .output()
-            .map_err(|e| KeymakerError::Backend(format!("failed to launch sops: {e}")))?;
-        if !out.status.success() {
-            return Err(KeymakerError::Backend(
-                "sops decryption failed (output suppressed to prevent secret leaks)".into(),
-            ));
-        }
-        serde_json::from_slice(&out.stdout)
+        let output = ctx.read_command(&mut cmd, "sops", None)?;
+        serde_json::from_slice(&output)
             .map_err(|_| KeymakerError::Backend("sops returned invalid JSON".into()))
     }
 }
@@ -169,8 +158,8 @@ impl VaultBackend for SopsAgeBackend {
 
     fn doctor(&self, ctx: &BackendContext) -> Vec<DoctorFinding> {
         let bin = Self::sops_bin(ctx);
-        match ctx.command(&bin).arg("--version").output() {
-            Ok(out) if out.status.success() => vec![DoctorFinding {
+        match ctx.read_command(ctx.command(&bin).arg("--version"), "sops", None) {
+            Ok(_) => vec![DoctorFinding {
                 severity: "ok".into(),
                 component: "backend:sops-age".into(),
                 detail: format!("{bin} available (offline-capable)"),

@@ -4,7 +4,6 @@ use crate::backends::{BackendContext, DoctorFinding, LookupItem, LookupResult, V
 use crate::error::KeymakerError;
 use crate::policy::SecretRef;
 use serde_json::Value;
-use std::process::Stdio;
 use zeroize::Zeroizing;
 
 pub struct HashiCorpVaultBackend;
@@ -28,25 +27,13 @@ impl HashiCorpVaultBackend {
             ));
         }
         let mut cmd = ctx.command(Self::vault_bin(ctx));
-        cmd.args(args)
-            .env("VAULT_TOKEN", ctx.token.as_str())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        cmd.args(args).env("VAULT_TOKEN", ctx.token.as_str());
         if let Ok(addr) = std::env::var("KEYMAKER_VAULT_ADDR") {
             if !addr.trim().is_empty() {
                 cmd.env("VAULT_ADDR", addr);
             }
         }
-        let out = cmd
-            .output()
-            .map_err(|e| KeymakerError::Backend(format!("failed to launch vault CLI: {e}")))?;
-        if !out.status.success() {
-            return Err(KeymakerError::Backend(
-                "Vault CLI command failed (output suppressed to prevent secret leaks)".into(),
-            ));
-        }
-        Ok(Zeroizing::new(out.stdout))
+        ctx.read_command(&mut cmd, "Vault CLI", None)
     }
 }
 
@@ -195,8 +182,8 @@ impl VaultBackend for HashiCorpVaultBackend {
 
     fn doctor(&self, ctx: &BackendContext) -> Vec<DoctorFinding> {
         let bin = Self::vault_bin(ctx);
-        match ctx.command(&bin).arg("version").output() {
-            Ok(out) if out.status.success() => vec![DoctorFinding {
+        match ctx.read_command(ctx.command(&bin).arg("version"), "Vault CLI", None) {
+            Ok(_) => vec![DoctorFinding {
                 severity: "ok".into(),
                 component: "backend:vault".into(),
                 detail: format!("{bin} available"),
