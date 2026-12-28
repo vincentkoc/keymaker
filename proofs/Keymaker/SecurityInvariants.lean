@@ -82,7 +82,7 @@ theorem store_mode_uses_only_profile_token (hasProfile hasRuntime hasAmbient : B
 /-- 3. Environment scrubbing policy. String.toUpper and toLower fold ASCII. -/
 def blockedKeyPrefixes : List String :=
   ["OP_", "KEYMAKER_TOKEN_", "FLEET_OP_TOKEN_", "BW_", "BWS_", "VAULT_TOKEN",
-    "VAULT_ADDR", "SOPS_AGE_KEY"]
+    "VAULT_ADDR", "BAO_", "SOPS_AGE_KEY"]
 
 def blockedValuePrefixes : List String :=
   ["op://", "bws://", "bw://", "vault://", "sops://"]
@@ -110,6 +110,7 @@ theorem scrub_env_idempotent (env : List (String × String)) :
   simp [scrubEnv, List.filter_filter]
 
 #guard isBlockedEnvKey "vAuLt_AdDr"
+#guard isBlockedEnvKey "bAo_ToKeN"
 #guard isBlockedEnvKey "sOpS_aGe_KeY_fIlE"
 #guard isBlockedEnvVal "BwS://project/secret"
 

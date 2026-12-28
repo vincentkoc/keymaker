@@ -10,6 +10,7 @@ const BLOCKED_KEY_PREFIXES: &[&str] = &[
     "BWS_",
     "VAULT_TOKEN",
     "VAULT_ADDR",
+    "BAO_",
     "SOPS_AGE_KEY",
 ];
 

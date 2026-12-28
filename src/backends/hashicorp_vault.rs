@@ -96,6 +96,19 @@ impl VaultBackend for HashiCorpVaultBackend {
             if mount.trim().is_empty() {
                 return Err(KeymakerError::Refusal("empty Vault mount".into()));
             }
+            let mount_probe = format!("sys/internal/ui/mounts/{mount}");
+            let out = Self::run_vault(ctx, &["read", "-format=json", &mount_probe])?;
+            let result: Value = serde_json::from_slice(&out).map_err(|_| {
+                KeymakerError::Backend("invalid JSON from Vault mount lookup".into())
+            })?;
+            let path = format!("{}/", mount.trim_end_matches('/'));
+            if result["data"]["path"].as_str() != Some(path.as_str())
+                || result["data"]["type"].as_str() != Some("kv")
+            {
+                return Err(KeymakerError::Refusal(
+                    "requested Vault mount is not an accessible KV store".into(),
+                ));
+            }
         }
         Ok(())
     }

@@ -1,0 +1,33 @@
+name: Vault end-to-end
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vault:
+    name: Vault end-to-end (${{ matrix.cli }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: hashicorp/vault:1.21.4
+            cli: vault
+          - image: openbao/openbao:2.7.4
+            cli: bao
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --locked
+      - name: Test isolated provider service
+        env:
+          PROVIDER_IMAGE: ${{ matrix.image }}
+          PROVIDER_CLI: ${{ matrix.cli }}
+        run: bash tests/e2e/vault.sh "$PROVIDER_IMAGE" "$PROVIDER_CLI"
