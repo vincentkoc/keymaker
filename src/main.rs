@@ -3,7 +3,7 @@ use keymaker::backends::{backend_for, BackendContext, DocBackupRequest, DoctorFi
 use keymaker::cli::{Cli, Commands};
 use keymaker::config::KeymakerConfig;
 use keymaker::crypto_policy::{audit_ssh_config_text, CryptoFinding};
-use keymaker::env_scrub::clean_process_env;
+use keymaker::env_scrub::clean_process_env_excluding;
 use keymaker::error::KeymakerError;
 use keymaker::policy::{check_ref, is_valid_env_name};
 use keymaker::ssh::{query_ssh_target, run_hardened_ssh, run_with_ephemeral_agent};
@@ -99,13 +99,9 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
             }
 
             let token = load_profile_token(&root, &profile, p, runtime_token)?;
-            let ctx = BackendContext {
-                profile_name: profile.clone(),
-                token,
-                binary_override: p.binary.clone(),
-                timeout_secs: 45,
-            };
-            let mut child_env = clean_process_env();
+            let ctx = BackendContext::new(profile.clone(), token, p.binary.clone(), 45)
+                .with_bootstrap_names(&cfg);
+            let mut child_env = clean_process_env_excluding(&cfg.bootstrap_env_names());
             let mut resolved_secrets: Vec<(String, Zeroizing<String>)> = Vec::new();
             for (k, r) in &requested {
                 let val = backend.resolve(&ctx, r)?;
@@ -161,12 +157,8 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
                 ));
             }
             let token = load_profile_token(&root, &profile, p, runtime_token)?;
-            let ctx = BackendContext {
-                profile_name: profile.clone(),
-                token,
-                binary_override: p.binary.clone(),
-                timeout_secs: 45,
-            };
+            let ctx = BackendContext::new(profile.clone(), token, p.binary.clone(), 45)
+                .with_bootstrap_names(&cfg);
             let res = backend.lookup(&ctx, &chosen_vault, query.as_deref(), item.as_deref())?;
             println!("{}", serde_json::to_string_pretty(&res).unwrap());
             Ok(0)
@@ -187,17 +179,24 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
                 )));
             }
             let p = cfg.get_profile(&profile)?;
+            if p.token_store != store {
+                return Err(KeymakerError::Refusal(format!(
+                    "profile '{profile}' selects token_store '{}'; select 'file' in profiles.toml before provisioning to a file",
+                    p.token_store
+                )));
+            }
             let backend = backend_for(&p.backend)?;
             let mut buf = String::new();
             std::io::stdin().read_to_string(&mut buf)?;
             let candidate = Zeroizing::new(buf);
             provision_file_token(&root, &profile, candidate, |tok| {
-                let ctx = BackendContext {
-                    profile_name: profile.clone(),
-                    token: Zeroizing::new(tok.to_string()),
-                    binary_override: p.binary.clone(),
-                    timeout_secs: 45,
-                };
+                let ctx = BackendContext::new(
+                    profile.clone(),
+                    Zeroizing::new(tok.to_string()),
+                    p.binary.clone(),
+                    45,
+                )
+                .with_bootstrap_names(&cfg);
                 backend.verify_vaults(&ctx, &p.vaults)
             })?;
             println!(
@@ -222,12 +221,8 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
             }
             let backend = backend_for(&p.backend)?;
             let token = load_profile_token(&root, &profile, p, runtime_token)?;
-            let ctx = BackendContext {
-                profile_name: profile.clone(),
-                token,
-                binary_override: p.binary.clone(),
-                timeout_secs: 45,
-            };
+            let ctx = BackendContext::new(profile.clone(), token, p.binary.clone(), 45)
+                .with_bootstrap_names(&cfg);
             let _lock = if verify_only || backend.name() != "1password" {
                 None
             } else {
@@ -299,16 +294,36 @@ fn run_doctor(root: &Path, cfg: &KeymakerConfig) -> Vec<DoctorFinding> {
     }];
     for (name, p) in &cfg.profiles {
         if let Ok(backend) = backend_for(&p.backend) {
-            let ctx = BackendContext {
-                profile_name: name.clone(),
-                token: Zeroizing::new(String::new()),
-                binary_override: p.binary.clone(),
-                timeout_secs: 10,
-            };
+            let ctx = BackendContext::new(
+                name.clone(),
+                Zeroizing::new(String::new()),
+                p.binary.clone(),
+                10,
+            )
+            .with_bootstrap_names(cfg);
             for mut f in backend.doctor(&ctx) {
                 f.component = format!("{}({name})", f.component);
                 findings.push(f);
             }
+        } else {
+            findings.push(DoctorFinding {
+                severity: "error".into(),
+                component: format!("profile:{name}"),
+                detail: format!("unknown backend '{}'", p.backend),
+            });
+        }
+        let token_store_error = match p.token_store.as_str() {
+            "file" | "none" => None,
+            "keychain" if cfg!(target_os = "macos") => None,
+            "keychain" => Some("keychain token store requires macOS".into()),
+            other => Some(format!("unsupported token store '{other}'")),
+        };
+        if let Some(detail) = token_store_error {
+            findings.push(DoctorFinding {
+                severity: "error".into(),
+                component: format!("profile:{name}"),
+                detail,
+            });
         }
     }
     for cf in scan_local_ssh_config() {

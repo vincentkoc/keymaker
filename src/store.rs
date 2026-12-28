@@ -90,6 +90,7 @@ pub fn has_macos_keychain_token(service: &str, profile_name: &str) -> bool {
         return false;
     }
     Command::new("/usr/bin/security")
+        .env_clear()
         .args(["find-generic-password", "-s", service, "-a", profile_name])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -108,6 +109,7 @@ fn load_macos_keychain_token(
         ));
     }
     let output = Command::new("/usr/bin/security")
+        .env_clear()
         .args([
             "find-generic-password",
             "-s",
@@ -125,7 +127,7 @@ fn load_macos_keychain_token(
     let stderr = String::from_utf8_lossy(&output.stderr);
     if stderr.contains("-25308") || stderr.contains("User interaction is not allowed") {
         return Err(KeymakerError::Refusal(format!(
-            "Keychain locked or non-GUI SSH session (-25308) for profile '{profile_name}'; unlock in GUI or migrate with 'keymaker provision {profile_name} --store file --stdin'"
+            "Keychain locked or non-GUI SSH session (-25308) for profile '{profile_name}'; unlock in GUI or configure token_store = 'file' before re-provisioning"
         )));
     }
     if stderr.contains("-25300") || stderr.contains("could not be found") {

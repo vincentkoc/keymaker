@@ -5,7 +5,7 @@ use crate::error::KeymakerError;
 use crate::policy::SecretRef;
 use serde_json::Value;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use zeroize::Zeroizing;
 
 pub struct SopsAgeBackend;
@@ -28,18 +28,11 @@ impl SopsAgeBackend {
                 "sops-age profile requires an age key or key-file path in its token store".into(),
             ));
         }
-        let mut cmd = Command::new(Self::sops_bin(ctx));
+        let mut cmd = ctx.command(Self::sops_bin(ctx));
         cmd.args(["-d", "--output-type", "json", vault_file])
-            .env_clear()
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        // Preserve executable lookup without exposing the caller's default age and SSH keys.
-        for key in ["PATH", "SystemRoot"] {
-            if let Some(value) = std::env::var_os(key) {
-                cmd.env(key, value);
-            }
-        }
         if Path::new(ctx.token.as_str()).is_file() {
             cmd.env("SOPS_AGE_KEY_FILE", ctx.token.as_str());
         } else {
@@ -176,7 +169,7 @@ impl VaultBackend for SopsAgeBackend {
 
     fn doctor(&self, ctx: &BackendContext) -> Vec<DoctorFinding> {
         let bin = Self::sops_bin(ctx);
-        match Command::new(&bin).arg("--version").output() {
+        match ctx.command(&bin).arg("--version").output() {
             Ok(out) if out.status.success() => vec![DoctorFinding {
                 severity: "ok".into(),
                 component: "backend:sops-age".into(),

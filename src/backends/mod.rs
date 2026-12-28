@@ -6,10 +6,14 @@ pub mod keepass;
 pub mod onepassword;
 pub mod sops_age;
 
+use crate::config::KeymakerConfig;
+use crate::env_scrub::provider_command;
 use crate::error::KeymakerError;
 use crate::policy::SecretRef;
 use serde::Serialize;
+use std::ffi::OsStr;
 use std::path::PathBuf;
+use std::process::Command;
 use zeroize::Zeroizing;
 
 pub struct BackendContext {
@@ -17,6 +21,33 @@ pub struct BackendContext {
     pub token: Zeroizing<String>,
     pub binary_override: Option<String>,
     pub timeout_secs: u64,
+    bootstrap_env_names: Vec<String>,
+}
+
+impl BackendContext {
+    pub fn new(
+        profile_name: String,
+        token: Zeroizing<String>,
+        binary_override: Option<String>,
+        timeout_secs: u64,
+    ) -> Self {
+        Self {
+            profile_name,
+            token,
+            binary_override,
+            timeout_secs,
+            bootstrap_env_names: Vec::new(),
+        }
+    }
+
+    pub fn with_bootstrap_names(mut self, cfg: &KeymakerConfig) -> Self {
+        self.bootstrap_env_names = cfg.bootstrap_env_names();
+        self
+    }
+
+    pub(crate) fn command(&self, binary: impl AsRef<OsStr>) -> Command {
+        provider_command(binary, &self.bootstrap_env_names)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]

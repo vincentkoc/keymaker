@@ -1,6 +1,19 @@
 //! Environment sanitizer mirroring `Keymaker.scrubEnv` in Lean 4.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::process::Command;
+
+const PROVIDER_ENV: &[&str] = &[
+    "PATH",
+    "SystemRoot",
+    "WINDIR",
+    "TMP",
+    "TEMP",
+    "TMPDIR",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+];
 
 const BLOCKED_KEY_PREFIXES: &[&str] = &[
     "OP_",
@@ -39,19 +52,62 @@ where
     K: Into<String>,
     V: Into<String>,
 {
+    scrub_pairs_excluding(pairs, &[])
+}
+
+fn is_configured_bootstrap(key: &str, bootstrap_names: &[String]) -> bool {
+    bootstrap_names
+        .iter()
+        .any(|name| key.eq_ignore_ascii_case(name))
+}
+
+pub fn scrub_pairs_excluding<I, K, V>(
+    pairs: I,
+    bootstrap_names: &[String],
+) -> BTreeMap<String, String>
+where
+    I: IntoIterator<Item = (K, V)>,
+    K: Into<String>,
+    V: Into<String>,
+{
     let mut clean = BTreeMap::new();
     for (k, v) in pairs {
-        let ks = k.into();
-        let vs = v.into();
-        if !is_blocked_key(&ks) && !is_blocked_value(&vs) {
-            clean.insert(ks, vs);
+        let key = k.into();
+        let value = v.into();
+        if !is_blocked_key(&key)
+            && !is_configured_bootstrap(&key, bootstrap_names)
+            && !is_blocked_value(&value)
+        {
+            clean.insert(key, value);
         }
     }
     clean
 }
 
 pub fn clean_process_env() -> BTreeMap<String, String> {
-    scrub_pairs(std::env::vars())
+    clean_process_env_excluding(&[])
+}
+
+pub fn clean_process_env_excluding(bootstrap_names: &[String]) -> BTreeMap<String, String> {
+    let utf8_env = std::env::vars_os()
+        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)));
+    scrub_pairs_excluding(utf8_env, bootstrap_names)
+}
+
+pub fn provider_command(binary: impl AsRef<OsStr>, bootstrap_names: &[String]) -> Command {
+    let env = PROVIDER_ENV.iter().filter_map(|&key| {
+        if is_configured_bootstrap(key, bootstrap_names) {
+            return None;
+        }
+        let value = std::env::var_os(key)?;
+        if is_blocked_value(&value.to_string_lossy()) {
+            return None;
+        }
+        Some((key, value))
+    });
+    let mut command = Command::new(binary);
+    command.env_clear().envs(env);
+    command
 }
 
 pub fn redact_secrets(text: &str, secrets: &[&str]) -> String {

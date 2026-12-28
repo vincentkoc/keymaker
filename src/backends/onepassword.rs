@@ -4,7 +4,6 @@ use crate::backends::{
     BackendContext, DocBackupOutcome, DocBackupRequest, DocBackupStatus, DoctorFinding, LookupItem,
     LookupResult, VaultBackend,
 };
-use crate::env_scrub::clean_process_env;
 use crate::error::KeymakerError;
 use crate::fs_guard::read_private_file;
 use crate::policy::{is_valid_op_vault_id, SecretRef};
@@ -12,7 +11,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
@@ -48,10 +47,8 @@ impl OnePasswordBackend {
                 "1Password service-account token missing; ambient auth is never used".into(),
             ));
         }
-        let mut cmd = Command::new(Self::op_bin(ctx));
+        let mut cmd = ctx.command(Self::op_bin(ctx));
         cmd.args(args)
-            .env_clear()
-            .envs(clean_process_env())
             .env("OP_SERVICE_ACCOUNT_TOKEN", ctx.token.as_str())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -361,7 +358,7 @@ impl VaultBackend for OnePasswordBackend {
 
     fn doctor(&self, ctx: &BackendContext) -> Vec<DoctorFinding> {
         let bin = Self::op_bin(ctx);
-        match Command::new(&bin).arg("--version").output() {
+        match ctx.command(&bin).arg("--version").output() {
             Ok(out) if out.status.success() => {
                 let ver = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 vec![DoctorFinding {

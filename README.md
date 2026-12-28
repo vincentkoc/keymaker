@@ -66,7 +66,7 @@ The examples below assume a configured `build` profile, a registered `builder` t
 keymaker run build --key BUILD_TOKEN -- ./build
 ```
 
-`--key` looks up a registered name. `--env NAME=URI` accepts a direct reference within the profile’s scope. Keymaker filters [known bootstrap variables and secret references](src/env_scrub.rs) before adding the requested values. Other environment variables can still reach the child.
+`--key` looks up a registered name. `--env NAME=URI` accepts a direct reference within the profile’s scope. Keymaker filters configured runtime-token variables, known bootstrap variables, and secret references before adding the requested values. The consumer inherits other environment variables. Provider CLIs receive only the process and certificate settings they need and the credential chosen for that profile.
 
 ### Connect over SSH
 

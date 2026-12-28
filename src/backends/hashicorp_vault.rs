@@ -1,11 +1,10 @@
 //! HashiCorp Vault / OpenBao (`vault` / `bao`) CLI backend implementing `VaultBackend`.
 
 use crate::backends::{BackendContext, DoctorFinding, LookupItem, LookupResult, VaultBackend};
-use crate::env_scrub::clean_process_env;
 use crate::error::KeymakerError;
 use crate::policy::SecretRef;
 use serde_json::Value;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use zeroize::Zeroizing;
 
 pub struct HashiCorpVaultBackend;
@@ -28,10 +27,8 @@ impl HashiCorpVaultBackend {
                 "Vault token missing; ambient auth is never used".into(),
             ));
         }
-        let mut cmd = Command::new(Self::vault_bin(ctx));
+        let mut cmd = ctx.command(Self::vault_bin(ctx));
         cmd.args(args)
-            .env_clear()
-            .envs(clean_process_env())
             .env("VAULT_TOKEN", ctx.token.as_str())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -198,7 +195,7 @@ impl VaultBackend for HashiCorpVaultBackend {
 
     fn doctor(&self, ctx: &BackendContext) -> Vec<DoctorFinding> {
         let bin = Self::vault_bin(ctx);
-        match Command::new(&bin).arg("version").output() {
+        match ctx.command(&bin).arg("version").output() {
             Ok(out) if out.status.success() => vec![DoctorFinding {
                 severity: "ok".into(),
                 component: "backend:vault".into(),
