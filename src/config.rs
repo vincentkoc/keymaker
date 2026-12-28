@@ -95,7 +95,9 @@ impl KeymakerConfig {
         }
         for (name, p) in &self.profiles {
             if !is_valid_profile_name(name) {
-                return Err(KeymakerError::Refusal(format!("invalid profile name '{name}'")));
+                return Err(KeymakerError::Refusal(format!(
+                    "invalid profile name '{name}'"
+                )));
             }
             if p.vaults.is_empty() || p.vaults.iter().any(|v| v.trim().is_empty()) {
                 return Err(KeymakerError::Refusal(format!(
@@ -118,7 +120,9 @@ impl KeymakerConfig {
                 )));
             }
             if target.host.trim().is_empty() {
-                return Err(KeymakerError::Refusal(format!("ssh target '{tname}' has empty host")));
+                return Err(KeymakerError::Refusal(format!(
+                    "ssh target '{tname}' has empty host"
+                )));
             }
             if target.ttl_seconds == 0 || target.ttl_seconds > 3600 {
                 return Err(KeymakerError::Refusal(format!(
@@ -131,7 +135,9 @@ impl KeymakerConfig {
 
     pub fn get_profile(&self, name: &str) -> Result<&ProfileConfig, KeymakerError> {
         if !is_valid_profile_name(name) {
-            return Err(KeymakerError::Refusal(format!("invalid profile name '{name}'")));
+            return Err(KeymakerError::Refusal(format!(
+                "invalid profile name '{name}'"
+            )));
         }
         self.profiles
             .get(name)
@@ -157,7 +163,9 @@ pub fn current_hostname() -> Result<String, KeymakerError> {
         let mut buf = [0u8; 256];
         let rc = unsafe { libc::gethostname(buf.as_mut_ptr() as *mut libc::c_char, buf.len()) };
         if rc != 0 {
-            return Err(KeymakerError::Refusal("cannot determine local hostname".into()));
+            return Err(KeymakerError::Refusal(
+                "cannot determine local hostname".into(),
+            ));
         }
         let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
         Ok(String::from_utf8_lossy(&buf[..len]).trim().to_string())

@@ -14,7 +14,11 @@ impl HashiCorpVaultBackend {
     fn vault_bin(ctx: &BackendContext) -> String {
         ctx.binary_override
             .clone()
-            .or_else(|| std::env::var("KEYMAKER_VAULT_BIN").ok().filter(|s| !s.is_empty()))
+            .or_else(|| {
+                std::env::var("KEYMAKER_VAULT_BIN")
+                    .ok()
+                    .filter(|s| !s.is_empty())
+            })
             .unwrap_or_else(|| "vault".into())
     }
 
@@ -63,9 +67,9 @@ impl VaultBackend for HashiCorpVaultBackend {
     }
 
     fn parse_ref(&self, raw: &str) -> Result<SecretRef, KeymakerError> {
-        let rest = raw
-            .strip_prefix("vault://")
-            .ok_or_else(|| KeymakerError::Refusal("Vault reference must start with vault://".into()))?;
+        let rest = raw.strip_prefix("vault://").ok_or_else(|| {
+            KeymakerError::Refusal("Vault reference must start with vault://".into())
+        })?;
         let (mount_and_path, field) = rest.split_once('#').ok_or_else(|| {
             KeymakerError::Refusal("Vault reference must be vault://<mount>/<path>#<field>".into())
         })?;
@@ -73,7 +77,9 @@ impl VaultBackend for HashiCorpVaultBackend {
             KeymakerError::Refusal("Vault reference must include <mount>/<path>".into())
         })?;
         if mount.is_empty() || secret_path.is_empty() || field.is_empty() {
-            return Err(KeymakerError::Refusal("malformed vault:// reference".into()));
+            return Err(KeymakerError::Refusal(
+                "malformed vault:// reference".into(),
+            ));
         }
         Ok(SecretRef {
             scheme: "vault".into(),
@@ -94,16 +100,25 @@ impl VaultBackend for HashiCorpVaultBackend {
         Ok(())
     }
 
-    fn resolve(&self, ctx: &BackendContext, reference: &SecretRef) -> Result<Zeroizing<String>, KeymakerError> {
+    fn resolve(
+        &self,
+        ctx: &BackendContext,
+        reference: &SecretRef,
+    ) -> Result<Zeroizing<String>, KeymakerError> {
         let mount_arg = format!("-mount={}", reference.vault);
-        let out = Self::run_vault(ctx, &["kv", "get", &mount_arg, "-format=json", &reference.item])?;
+        let out = Self::run_vault(
+            ctx,
+            &["kv", "get", &mount_arg, "-format=json", &reference.item],
+        )?;
         let parsed: Value = serde_json::from_slice(&out)
             .map_err(|_| KeymakerError::Backend("invalid JSON from vault kv get".into()))?;
         let data = parsed
             .get("data")
             .and_then(|d| d.get("data").or(Some(d)))
             .and_then(Value::as_object)
-            .ok_or_else(|| KeymakerError::Backend("missing data map in vault kv response".into()))?;
+            .ok_or_else(|| {
+                KeymakerError::Backend("missing data map in vault kv response".into())
+            })?;
         let val = data
             .get(&reference.field)
             .and_then(Value::as_str)
@@ -120,7 +135,8 @@ impl VaultBackend for HashiCorpVaultBackend {
     ) -> Result<LookupResult, KeymakerError> {
         let mount_arg = format!("-mount={vault}");
         if let Some(secret_path) = item {
-            let out = Self::run_vault(ctx, &["kv", "get", &mount_arg, "-format=json", secret_path])?;
+            let out =
+                Self::run_vault(ctx, &["kv", "get", &mount_arg, "-format=json", secret_path])?;
             let parsed: Value = serde_json::from_slice(&out)
                 .map_err(|_| KeymakerError::Backend("invalid JSON from vault kv get".into()))?;
             let labels = parsed
@@ -147,7 +163,10 @@ impl VaultBackend for HashiCorpVaultBackend {
         let q = query.map(|s| s.to_ascii_lowercase());
         let items = keys
             .into_iter()
-            .filter(|k| q.as_ref().is_none_or(|needle| k.to_ascii_lowercase().contains(needle)))
+            .filter(|k| {
+                q.as_ref()
+                    .is_none_or(|needle| k.to_ascii_lowercase().contains(needle))
+            })
             .take(50)
             .map(|k| LookupItem {
                 id: k.clone(),

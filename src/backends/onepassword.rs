@@ -1,8 +1,8 @@
 //! 1Password (`op`) CLI backend implementing `VaultBackend`.
 
 use crate::backends::{
-    BackendContext, DocBackupOutcome, DocBackupRequest, DocBackupStatus, DoctorFinding,
-    LookupItem, LookupResult, VaultBackend,
+    BackendContext, DocBackupOutcome, DocBackupRequest, DocBackupStatus, DoctorFinding, LookupItem,
+    LookupResult, VaultBackend,
 };
 use crate::env_scrub::clean_process_env;
 use crate::error::KeymakerError;
@@ -21,7 +21,11 @@ impl OnePasswordBackend {
     fn op_bin(ctx: &BackendContext) -> String {
         ctx.binary_override
             .clone()
-            .or_else(|| std::env::var("KEYMAKER_OP_BIN").ok().filter(|s| !s.is_empty()))
+            .or_else(|| {
+                std::env::var("KEYMAKER_OP_BIN")
+                    .ok()
+                    .filter(|s| !s.is_empty())
+            })
             .unwrap_or_else(|| "op".into())
     }
 
@@ -48,9 +52,9 @@ impl OnePasswordBackend {
         } else {
             cmd.stdin(Stdio::null());
         }
-        let mut child = cmd.spawn().map_err(|e| {
-            KeymakerError::Backend(format!("failed to launch 1Password CLI: {e}"))
-        })?;
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| KeymakerError::Backend(format!("failed to launch 1Password CLI: {e}")))?;
         if let Some(bytes) = stdin_bytes {
             if let Some(mut sin) = child.stdin.take() {
                 sin.write_all(bytes)?;
@@ -105,9 +109,9 @@ impl VaultBackend for OnePasswordBackend {
     }
 
     fn parse_ref(&self, raw: &str) -> Result<SecretRef, KeymakerError> {
-        let rest = raw
-            .strip_prefix("op://")
-            .ok_or_else(|| KeymakerError::Refusal("1Password reference must start with op://".into()))?;
+        let rest = raw.strip_prefix("op://").ok_or_else(|| {
+            KeymakerError::Refusal("1Password reference must start with op://".into())
+        })?;
         let parts: Vec<&str> = rest.split('/').collect();
         if !(parts.len() == 3 || parts.len() == 4) || parts.iter().any(|p| p.is_empty()) {
             return Err(KeymakerError::Refusal(
@@ -116,7 +120,8 @@ impl VaultBackend for OnePasswordBackend {
         }
         if !is_valid_op_vault_id(parts[0]) {
             return Err(KeymakerError::Refusal(
-                "1Password reference must pin a 26-character lowercase alphanumeric vault ID".into(),
+                "1Password reference must pin a 26-character lowercase alphanumeric vault ID"
+                    .into(),
             ));
         }
         Ok(SecretRef {
@@ -147,7 +152,11 @@ impl VaultBackend for OnePasswordBackend {
         Ok(())
     }
 
-    fn resolve(&self, ctx: &BackendContext, reference: &SecretRef) -> Result<Zeroizing<String>, KeymakerError> {
+    fn resolve(
+        &self,
+        ctx: &BackendContext,
+        reference: &SecretRef,
+    ) -> Result<Zeroizing<String>, KeymakerError> {
         let out = Self::run_op(ctx, &["read", "--no-newline", &reference.raw], None, false)?;
         let text = String::from_utf8(out.to_vec())
             .map_err(|_| KeymakerError::Backend("resolved secret is not valid UTF-8".into()))?;
@@ -176,9 +185,21 @@ impl VaultBackend for OnePasswordBackend {
         let q_lower = query.map(|q| q.to_ascii_lowercase());
         let mut items = Vec::new();
         for row in rows {
-            let id = row.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
-            let title = row.get("title").and_then(Value::as_str).unwrap_or_default().to_string();
-            let category = row.get("category").and_then(Value::as_str).unwrap_or_default().to_string();
+            let id = row
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let title = row
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let category = row
+                .get("category")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
             if let Some(ref q) = q_lower {
                 if !title.to_ascii_lowercase().contains(q) && !id.to_ascii_lowercase().contains(q) {
                     continue;
@@ -218,7 +239,11 @@ impl VaultBackend for OnePasswordBackend {
         })
     }
 
-    fn doc_backup(&self, ctx: &BackendContext, req: &DocBackupRequest) -> Result<DocBackupOutcome, KeymakerError> {
+    fn doc_backup(
+        &self,
+        ctx: &BackendContext,
+        req: &DocBackupRequest,
+    ) -> Result<DocBackupOutcome, KeymakerError> {
         if !is_valid_op_vault_id(&req.vault) {
             return Err(KeymakerError::Refusal("invalid 1Password vault ID".into()));
         }
@@ -233,13 +258,15 @@ impl VaultBackend for OnePasswordBackend {
             .collect();
         if matches.len() > 1 {
             return Err(KeymakerError::Refusal(
-                "multiple existing items match document title in vault; resolve conflict manually".into(),
+                "multiple existing items match document title in vault; resolve conflict manually"
+                    .into(),
             ));
         }
         if let Some(found) = matches.first() {
             if found.category != "DOCUMENT" {
                 return Err(KeymakerError::Refusal(
-                    "existing vault item with same title is not a DOCUMENT; refusing to overwrite".into(),
+                    "existing vault item with same title is not a DOCUMENT; refusing to overwrite"
+                        .into(),
                 ));
             }
             let remote_bytes = Self::run_op(
@@ -271,19 +298,32 @@ impl VaultBackend for OnePasswordBackend {
 
         let created = Self::run_op(
             ctx,
-            &["document", "create", "--vault", &req.vault, "--title", &req.title, "--format=json", "-"],
+            &[
+                "document",
+                "create",
+                "--vault",
+                &req.vault,
+                "--title",
+                &req.title,
+                "--format=json",
+                "-",
+            ],
             Some(&source_bytes),
             true,
         )?;
         let val: Value = serde_json::from_slice(&created).map_err(|_| {
-            KeymakerError::Uncertain("document create returned unparseable JSON; inspect vault before retrying".into())
+            KeymakerError::Uncertain(
+                "document create returned unparseable JSON; inspect vault before retrying".into(),
+            )
         })?;
         let item_id = val
             .get("uuid")
             .or_else(|| val.get("id"))
             .and_then(Value::as_str)
             .ok_or_else(|| {
-                KeymakerError::Uncertain("document create omitted item UUID; inspect vault before retrying".into())
+                KeymakerError::Uncertain(
+                    "document create omitted item UUID; inspect vault before retrying".into(),
+                )
             })?
             .to_string();
         let verify_bytes = Self::run_op(

@@ -70,7 +70,11 @@ pub trait VaultBackend: Send + Sync {
     fn supports_offline(&self) -> bool;
     fn parse_ref(&self, raw: &str) -> Result<SecretRef, KeymakerError>;
     fn verify_vaults(&self, ctx: &BackendContext, vaults: &[String]) -> Result<(), KeymakerError>;
-    fn resolve(&self, ctx: &BackendContext, reference: &SecretRef) -> Result<Zeroizing<String>, KeymakerError>;
+    fn resolve(
+        &self,
+        ctx: &BackendContext,
+        reference: &SecretRef,
+    ) -> Result<Zeroizing<String>, KeymakerError>;
     fn lookup(
         &self,
         ctx: &BackendContext,
@@ -78,7 +82,11 @@ pub trait VaultBackend: Send + Sync {
         query: Option<&str>,
         item: Option<&str>,
     ) -> Result<LookupResult, KeymakerError>;
-    fn doc_backup(&self, _ctx: &BackendContext, _req: &DocBackupRequest) -> Result<DocBackupOutcome, KeymakerError> {
+    fn doc_backup(
+        &self,
+        _ctx: &BackendContext,
+        _req: &DocBackupRequest,
+    ) -> Result<DocBackupOutcome, KeymakerError> {
         Err(KeymakerError::Refusal(format!(
             "backend '{}' does not support document backup",
             self.name()
@@ -92,7 +100,9 @@ pub fn backend_for(name: &str) -> Result<Box<dyn VaultBackend>, KeymakerError> {
         "1password" | "op" => Ok(Box::new(onepassword::OnePasswordBackend)),
         "sops-age" | "sops" => Ok(Box::new(sops_age::SopsAgeBackend)),
         "bitwarden" | "bws" => Ok(Box::new(bitwarden::BitwardenBackend)),
-        "vault" | "openbao" | "hashicorp-vault" => Ok(Box::new(hashicorp_vault::HashiCorpVaultBackend)),
+        "vault" | "openbao" | "hashicorp-vault" => {
+            Ok(Box::new(hashicorp_vault::HashiCorpVaultBackend))
+        }
         other => Err(KeymakerError::Refusal(format!(
             "unsupported vault backend '{other}'"
         ))),

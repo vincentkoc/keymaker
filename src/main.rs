@@ -37,8 +37,14 @@ fn scan_local_ssh_config() -> Vec<CryptoFinding> {
     let ssh_cfg = std::env::var("KEYMAKER_SSH_CONFIG")
         .ok()
         .map(PathBuf::from)
-        .or_else(|| std::env::var("HOME").ok().map(|h| PathBuf::from(h).join(".ssh/config")));
-    let Some(path) = ssh_cfg else { return vec![]; };
+        .or_else(|| {
+            std::env::var("HOME")
+                .ok()
+                .map(|h| PathBuf::from(h).join(".ssh/config"))
+        });
+    let Some(path) = ssh_cfg else {
+        return vec![];
+    };
     match std::fs::read_to_string(&path) {
         Ok(text) => audit_ssh_config_text(&path.display().to_string(), &text),
         Err(_) => vec![],
@@ -48,7 +54,13 @@ fn scan_local_ssh_config() -> Vec<CryptoFinding> {
 fn execute(cli: Cli) -> Result<i32, KeymakerError> {
     let (root, cfg) = KeymakerConfig::load_default()?;
     match cli.command {
-        Commands::Run { profile, keys, envs, runtime_token, cmd } => {
+        Commands::Run {
+            profile,
+            keys,
+            envs,
+            runtime_token,
+            cmd,
+        } => {
             let p = cfg.get_profile(&profile)?;
             let backend = backend_for(&p.backend)?;
             let policy = p.policy(backend.scheme());
@@ -56,10 +68,14 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
             let mut requested: Vec<(String, keymaker::policy::SecretRef)> = Vec::new();
             for key_name in &keys {
                 if !is_valid_env_name(key_name) {
-                    return Err(KeymakerError::Refusal(format!("invalid key name '{key_name}'")));
+                    return Err(KeymakerError::Refusal(format!(
+                        "invalid key name '{key_name}'"
+                    )));
                 }
                 let raw_ref = p.keys.get(key_name).ok_or_else(|| {
-                    KeymakerError::Refusal(format!("key '{key_name}' is not registered in profile '{profile}'"))
+                    KeymakerError::Refusal(format!(
+                        "key '{key_name}' is not registered in profile '{profile}'"
+                    ))
                 })?;
                 let parsed = backend.parse_ref(raw_ref)?;
                 check_ref(&policy, &parsed)?;
@@ -70,7 +86,9 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
                     KeymakerError::Refusal("--env must be formatted as NAME=uri".into())
                 })?;
                 if !is_valid_env_name(env_k) {
-                    return Err(KeymakerError::Refusal(format!("invalid env var name '{env_k}'")));
+                    return Err(KeymakerError::Refusal(format!(
+                        "invalid env var name '{env_k}'"
+                    )));
                 }
                 let parsed = backend.parse_ref(raw_ref)?;
                 check_ref(&policy, &parsed)?;
@@ -101,18 +119,28 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
                 .map_err(|e| KeymakerError::Backend(format!("failed to exec '{}': {e}", cmd[0])))?;
             Ok(status.code().unwrap_or(1))
         }
-        Commands::SshAgent { target, runtime_token, cmd } => {
-            run_with_ephemeral_agent(&root, &cfg, &target, runtime_token, &cmd)
-        }
-        Commands::Ssh { target, runtime_token, cmd } => {
-            run_hardened_ssh(&root, &cfg, &target, runtime_token, &cmd)
-        }
+        Commands::SshAgent {
+            target,
+            runtime_token,
+            cmd,
+        } => run_with_ephemeral_agent(&root, &cfg, &target, runtime_token, &cmd),
+        Commands::Ssh {
+            target,
+            runtime_token,
+            cmd,
+        } => run_hardened_ssh(&root, &cfg, &target, runtime_token, &cmd),
         Commands::SshTarget { target } => {
             let out = query_ssh_target(&cfg, &target);
             println!("{}", serde_json::to_string_pretty(&out).unwrap());
             Ok(0)
         }
-        Commands::Lookup { profile, vault, query, item, runtime_token } => {
+        Commands::Lookup {
+            profile,
+            vault,
+            query,
+            item,
+            runtime_token,
+        } => {
             let p = cfg.get_profile(&profile)?;
             let backend = backend_for(&p.backend)?;
             let chosen_vault = match vault {
@@ -140,7 +168,11 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
             println!("{}", serde_json::to_string_pretty(&res).unwrap());
             Ok(0)
         }
-        Commands::Provision { profile, store, stdin } => {
+        Commands::Provision {
+            profile,
+            store,
+            stdin,
+        } => {
             if !stdin {
                 return Err(KeymakerError::Refusal(
                     "non-interactive provisioning requires --stdin from a private pipe".into(),
@@ -165,10 +197,20 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
                 };
                 backend.verify_vaults(&ctx, &p.vaults)
             })?;
-            println!("{}", serde_json::json!({"profile": profile, "store": store, "status": "provisioned"}));
+            println!(
+                "{}",
+                serde_json::json!({"profile": profile, "store": store, "status": "provisioned"})
+            );
             Ok(0)
         }
-        Commands::DocBackup { profile, vault, title, source, verify_only, runtime_token } => {
+        Commands::DocBackup {
+            profile,
+            vault,
+            title,
+            source,
+            verify_only,
+            runtime_token,
+        } => {
             let p = cfg.get_profile(&profile)?;
             if !p.vaults.contains(&vault) {
                 return Err(KeymakerError::Refusal(
@@ -183,19 +225,24 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
                 binary_override: p.binary.clone(),
                 timeout_secs: 45,
             };
-            let out = backend.doc_backup(&ctx, &DocBackupRequest {
-                vault,
-                title,
-                source_path: source,
-                verify_only,
-            })?;
+            let out = backend.doc_backup(
+                &ctx,
+                &DocBackupRequest {
+                    vault,
+                    title,
+                    source_path: source,
+                    verify_only,
+                },
+            )?;
             println!("{}", serde_json::to_string_pretty(&out).unwrap());
             Ok(0)
         }
         Commands::Status => {
             let mut profiles = BTreeMap::new();
             for (name, p) in &cfg.profiles {
-                let offline = backend_for(&p.backend).map(|b| b.supports_offline()).unwrap_or(false);
+                let offline = backend_for(&p.backend)
+                    .map(|b| b.supports_offline())
+                    .unwrap_or(false);
                 let present = match p.token_store.as_str() {
                     "file" => token_file_path(&root, name).is_file(),
                     "none" => true,

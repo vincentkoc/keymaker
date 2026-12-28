@@ -14,7 +14,11 @@ impl BitwardenBackend {
     fn bws_bin(ctx: &BackendContext) -> String {
         ctx.binary_override
             .clone()
-            .or_else(|| std::env::var("KEYMAKER_BWS_BIN").ok().filter(|s| !s.is_empty()))
+            .or_else(|| {
+                std::env::var("KEYMAKER_BWS_BIN")
+                    .ok()
+                    .filter(|s| !s.is_empty())
+            })
             .unwrap_or_else(|| "bws".into())
     }
 
@@ -57,11 +61,13 @@ impl VaultBackend for BitwardenBackend {
     }
 
     fn parse_ref(&self, raw: &str) -> Result<SecretRef, KeymakerError> {
-        let rest = raw
-            .strip_prefix("bws://")
-            .ok_or_else(|| KeymakerError::Refusal("Bitwarden reference must start with bws://".into()))?;
+        let rest = raw.strip_prefix("bws://").ok_or_else(|| {
+            KeymakerError::Refusal("Bitwarden reference must start with bws://".into())
+        })?;
         let (project, key) = rest.split_once('/').ok_or_else(|| {
-            KeymakerError::Refusal("Bitwarden reference must be bws://<project-id>/<secret-key-or-id>".into())
+            KeymakerError::Refusal(
+                "Bitwarden reference must be bws://<project-id>/<secret-key-or-id>".into(),
+            )
         })?;
         if project.is_empty() || key.is_empty() || key.contains('/') {
             return Err(KeymakerError::Refusal("malformed bws:// reference".into()));
@@ -81,14 +87,23 @@ impl VaultBackend for BitwardenBackend {
             let val: Value = serde_json::from_slice(&out)
                 .map_err(|_| KeymakerError::Backend("invalid JSON from bws project get".into()))?;
             if val.get("id").and_then(Value::as_str) != Some(project_id.as_str()) {
-                return Err(KeymakerError::Refusal("Bitwarden project ID mismatch".into()));
+                return Err(KeymakerError::Refusal(
+                    "Bitwarden project ID mismatch".into(),
+                ));
             }
         }
         Ok(())
     }
 
-    fn resolve(&self, ctx: &BackendContext, reference: &SecretRef) -> Result<Zeroizing<String>, KeymakerError> {
-        let out = Self::run_bws(ctx, &["secret", "list", &reference.vault, "--output", "json"])?;
+    fn resolve(
+        &self,
+        ctx: &BackendContext,
+        reference: &SecretRef,
+    ) -> Result<Zeroizing<String>, KeymakerError> {
+        let out = Self::run_bws(
+            ctx,
+            &["secret", "list", &reference.vault, "--output", "json"],
+        )?;
         let rows: Vec<Value> = serde_json::from_slice(&out)
             .map_err(|_| KeymakerError::Backend("invalid JSON from bws secret list".into()))?;
         for row in rows {
@@ -118,8 +133,16 @@ impl VaultBackend for BitwardenBackend {
         let q_lower = query.map(|s| s.to_ascii_lowercase());
         let mut items = Vec::new();
         for row in rows {
-            let id = row.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
-            let title = row.get("key").and_then(Value::as_str).unwrap_or_default().to_string();
+            let id = row
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let title = row
+                .get("key")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
             if let Some(target) = item {
                 if id != target && title != target {
                     continue;

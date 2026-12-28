@@ -79,6 +79,9 @@ mod tests {
 
     #[test]
     fn redacts_secret_values() {
-        assert_eq!(redact_secrets("token=supersecret123 ok", &["supersecret123"]), "token=[REDACTED] ok");
+        assert_eq!(
+            redact_secrets("token=supersecret123 ok", &["supersecret123"]),
+            "token=[REDACTED] ok"
+        );
     }
 }

@@ -3,9 +3,11 @@
 use crate::error::KeymakerError;
 use serde::Serialize;
 
-pub const HARDENED_CIPHERS: &str = "chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes256-ctr,aes128-gcm@openssh.com";
+pub const HARDENED_CIPHERS: &str =
+    "chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes256-ctr,aes128-gcm@openssh.com";
 pub const HARDENED_KEX: &str = "sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512";
-pub const HARDENED_MACS: &str = "hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com";
+pub const HARDENED_MACS: &str =
+    "hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com";
 pub const HARDENED_PUBKEY_ALGOS: &str = "sk-ssh-ed25519@openssh.com,ssh-ed25519,rsa-sha2-512,rsa-sha2-256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521";
 
 const WEAK_ALGO_TOKENS: &[(&str, &str)] = &[
@@ -56,9 +58,9 @@ pub fn classify_ssh_pubkey_line(line: &str) -> Result<SshKeyKind, KeymakerError>
     let key_type = parts
         .next()
         .ok_or_else(|| KeymakerError::Refusal("empty SSH public key".into()))?;
-    let b64 = parts
-        .next()
-        .ok_or_else(|| KeymakerError::Refusal("malformed SSH public key (missing key blob)".into()))?;
+    let b64 = parts.next().ok_or_else(|| {
+        KeymakerError::Refusal("malformed SSH public key (missing key blob)".into())
+    })?;
 
     match key_type {
         "ssh-ed25519" => Ok(SshKeyKind::Ed25519),
@@ -123,7 +125,8 @@ pub fn audit_ssh_config_text(path_label: &str, text: &str) -> Vec<CryptoFinding>
             }
         }
         if (lower.starts_with("pubkeyaccepted") || lower.starts_with("hostkeyalgorithms"))
-            && lower.split(|c: char| c.is_whitespace() || c == ',' || c == '=' || c == '+')
+            && lower
+                .split(|c: char| c.is_whitespace() || c == ',' || c == '=' || c == '+')
                 .any(|tok| tok == "ssh-rsa")
         {
             findings.push(CryptoFinding {
@@ -138,13 +141,20 @@ pub fn audit_ssh_config_text(path_label: &str, text: &str) -> Vec<CryptoFinding>
 
 pub fn hardened_ssh_options() -> Vec<String> {
     vec![
-        "-o".into(), format!("Ciphers={HARDENED_CIPHERS}"),
-        "-o".into(), format!("KexAlgorithms={HARDENED_KEX}"),
-        "-o".into(), format!("MACs={HARDENED_MACS}"),
-        "-o".into(), format!("PubkeyAcceptedAlgorithms={HARDENED_PUBKEY_ALGOS}"),
-        "-o".into(), "IdentitiesOnly=yes".into(),
-        "-o".into(), "BatchMode=yes".into(),
-        "-o".into(), "StrictHostKeyChecking=yes".into(),
+        "-o".into(),
+        format!("Ciphers={HARDENED_CIPHERS}"),
+        "-o".into(),
+        format!("KexAlgorithms={HARDENED_KEX}"),
+        "-o".into(),
+        format!("MACs={HARDENED_MACS}"),
+        "-o".into(),
+        format!("PubkeyAcceptedAlgorithms={HARDENED_PUBKEY_ALGOS}"),
+        "-o".into(),
+        "IdentitiesOnly=yes".into(),
+        "-o".into(),
+        "BatchMode=yes".into(),
+        "-o".into(),
+        "StrictHostKeyChecking=yes".into(),
     ]
 }
 
@@ -155,7 +165,11 @@ fn parse_rsa_key_bits(b64: &str) -> Result<u32, KeymakerError> {
     let _algo = read_ssh_string(&raw, &mut cursor)?;
     let _exp = read_ssh_string(&raw, &mut cursor)?;
     let modulus = read_ssh_string(&raw, &mut cursor)?;
-    let trimmed = modulus.iter().skip_while(|&&b| b == 0).copied().collect::<Vec<u8>>();
+    let trimmed = modulus
+        .iter()
+        .skip_while(|&&b| b == 0)
+        .copied()
+        .collect::<Vec<u8>>();
     if trimmed.is_empty() {
         return Err(KeymakerError::Refusal("empty RSA modulus".into()));
     }
@@ -165,9 +179,16 @@ fn parse_rsa_key_bits(b64: &str) -> Result<u32, KeymakerError> {
 
 fn read_ssh_string<'a>(buf: &'a [u8], cursor: &mut usize) -> Result<&'a [u8], KeymakerError> {
     if *cursor + 4 > buf.len() {
-        return Err(KeymakerError::Refusal("truncated SSH key wire format".into()));
+        return Err(KeymakerError::Refusal(
+            "truncated SSH key wire format".into(),
+        ));
     }
-    let len = u32::from_be_bytes([buf[*cursor], buf[*cursor + 1], buf[*cursor + 2], buf[*cursor + 3]]) as usize;
+    let len = u32::from_be_bytes([
+        buf[*cursor],
+        buf[*cursor + 1],
+        buf[*cursor + 2],
+        buf[*cursor + 3],
+    ]) as usize;
     *cursor += 4;
     if *cursor + len > buf.len() {
         return Err(KeymakerError::Refusal("truncated SSH key field".into()));
@@ -232,15 +253,27 @@ mod tests {
             let n = (b0 << 16) | (b1 << 8) | b2;
             out.push(TABLE[((n >> 18) & 63) as usize] as char);
             out.push(TABLE[((n >> 12) & 63) as usize] as char);
-            out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
-            out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+            out.push(if chunk.len() > 1 {
+                TABLE[((n >> 6) & 63) as usize] as char
+            } else {
+                '='
+            });
+            out.push(if chunk.len() > 2 {
+                TABLE[(n & 63) as usize] as char
+            } else {
+                '='
+            });
         }
         out
     }
 
     #[test]
     fn accepts_ed25519_and_4096_rsa_rejects_dsa_and_2048_rsa() {
-        assert!(validate_ssh_pubkey("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKey user@host").unwrap().is_none());
+        assert!(
+            validate_ssh_pubkey("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKey user@host")
+                .unwrap()
+                .is_none()
+        );
         assert!(validate_ssh_pubkey("ssh-dss AAAAB3NzaC1kc3MAAACB user@host").is_err());
         let rsa2048 = format!("ssh-rsa {} user@host", make_rsa_pubkey_b64(256));
         assert!(validate_ssh_pubkey(&rsa2048).is_err());

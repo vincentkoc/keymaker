@@ -13,7 +13,10 @@ pub fn token_file_path(root: &Path, profile_name: &str) -> PathBuf {
 }
 
 pub fn default_runtime_env_var(profile_name: &str) -> String {
-    format!("KEYMAKER_TOKEN_{}", profile_name.to_ascii_uppercase().replace('-', "_"))
+    format!(
+        "KEYMAKER_TOKEN_{}",
+        profile_name.to_ascii_uppercase().replace('-', "_")
+    )
 }
 
 pub fn load_profile_token(
@@ -27,7 +30,9 @@ pub fn load_profile_token(
             .runtime_env
             .clone()
             .unwrap_or_else(|| default_runtime_env_var(profile_name));
-        let val = std::env::var(&var_name).ok().filter(|s| !s.trim().is_empty());
+        let val = std::env::var(&var_name)
+            .ok()
+            .filter(|s| !s.trim().is_empty());
         resolve_token_source(true, false, val.is_some())?;
         return Ok(Zeroizing::new(val.unwrap().trim().to_string()));
     }
@@ -84,7 +89,14 @@ fn load_macos_keychain_token(profile_name: &str) -> Result<Zeroizing<String>, Ke
         ));
     }
     let output = Command::new("/usr/bin/security")
-        .args(["find-generic-password", "-s", "keymaker", "-a", profile_name, "-w"])
+        .args([
+            "find-generic-password",
+            "-s",
+            "keymaker",
+            "-a",
+            profile_name,
+            "-w",
+        ])
         .output()?;
     if output.status.success() {
         let s = String::from_utf8(output.stdout)
@@ -122,7 +134,10 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let root = tmp.path().join("km");
         ensure_private_dir(&root, true).unwrap();
-        provision_file_token(&root, "personal", Zeroizing::new("old_tok".into()), |_| Ok(())).unwrap();
+        provision_file_token(&root, "personal", Zeroizing::new("old_tok".into()), |_| {
+            Ok(())
+        })
+        .unwrap();
         let res = provision_file_token(&root, "personal", Zeroizing::new("bad_tok".into()), |_| {
             Err(KeymakerError::Refusal("bad vault scope".into()))
         });

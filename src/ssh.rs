@@ -58,7 +58,10 @@ impl Drop for EphemeralAgentGuard {
     }
 }
 
-fn resolve_target<'a>(cfg: &'a KeymakerConfig, name: &str) -> Result<&'a SshTargetConfig, KeymakerError> {
+fn resolve_target<'a>(
+    cfg: &'a KeymakerConfig,
+    name: &str,
+) -> Result<&'a SshTargetConfig, KeymakerError> {
     cfg.ssh_targets
         .get(name)
         .ok_or_else(|| KeymakerError::Refusal(format!("SSH target '{name}' is not registered")))
@@ -74,7 +77,9 @@ pub fn run_with_ephemeral_agent(
     cmd: &[String],
 ) -> Result<i32, KeymakerError> {
     if cmd.is_empty() {
-        return Err(KeymakerError::Refusal("missing command to run under ephemeral ssh-agent".into()));
+        return Err(KeymakerError::Refusal(
+            "missing command to run under ephemeral ssh-agent".into(),
+        ));
     }
     let target = resolve_target(cfg, target_name)?;
     let profile = cfg.get_profile(&target.profile)?;
@@ -108,10 +113,16 @@ pub fn run_with_ephemeral_agent(
     }
     let private_key: Zeroizing<String> = backend.resolve(&ctx, &key_ref)?;
     if private_key.trim().is_empty() {
-        return Err(KeymakerError::Refusal("resolved SSH private key is empty".into()));
+        return Err(KeymakerError::Refusal(
+            "resolved SSH private key is empty".into(),
+        ));
     }
 
-    let sock_dir = std::env::temp_dir().join(format!("keymaker-agent-{}-{}", std::process::id(), target_name));
+    let sock_dir = std::env::temp_dir().join(format!(
+        "keymaker-agent-{}-{}",
+        std::process::id(),
+        target_name
+    ));
     std::fs::create_dir_all(&sock_dir)?;
     #[cfg(unix)]
     {
@@ -119,19 +130,30 @@ pub fn run_with_ephemeral_agent(
         std::fs::set_permissions(&sock_dir, std::fs::Permissions::from_mode(0o700))?;
     }
     let sock_path = sock_dir.join("agent.sock");
-    let mut guard = EphemeralAgentGuard { pid: None, sock_dir };
+    let mut guard = EphemeralAgentGuard {
+        pid: None,
+        sock_dir,
+    };
 
     let agent_bin = std::env::var("KEYMAKER_SSH_AGENT_BIN").unwrap_or_else(|_| "ssh-agent".into());
     let add_bin = std::env::var("KEYMAKER_SSH_ADD_BIN").unwrap_or_else(|_| "ssh-add".into());
 
     let agent_out = Command::new(&agent_bin)
-        .args(["-s", "-a", sock_path.to_str().unwrap_or(""), "-t", &target.ttl_seconds.to_string()])
+        .args([
+            "-s",
+            "-a",
+            sock_path.to_str().unwrap_or(""),
+            "-t",
+            &target.ttl_seconds.to_string(),
+        ])
         .env_clear()
         .envs(clean_process_env())
         .output()
         .map_err(|e| KeymakerError::Backend(format!("failed to start ssh-agent: {e}")))?;
     if !agent_out.status.success() {
-        return Err(KeymakerError::Backend("ephemeral ssh-agent failed to start".into()));
+        return Err(KeymakerError::Backend(
+            "ephemeral ssh-agent failed to start".into(),
+        ));
     }
     let agent_stdout = String::from_utf8_lossy(&agent_out.stdout);
     guard.pid = parse_agent_pid(&agent_stdout);
@@ -154,13 +176,18 @@ pub fn run_with_ephemeral_agent(
     }
     let add_status = add_child.wait()?;
     if !add_status.success() {
-        return Err(KeymakerError::Backend("ssh-add failed to load scoped private key".into()));
+        return Err(KeymakerError::Backend(
+            "ssh-add failed to load scoped private key".into(),
+        ));
     }
 
     let mut child_env = clean_process_env();
     child_env.remove("SSH_AUTH_SOCK");
     child_env.remove("SSH_AGENT_PID");
-    child_env.insert("SSH_AUTH_SOCK".into(), sock_path.to_string_lossy().into_owned());
+    child_env.insert(
+        "SSH_AUTH_SOCK".into(),
+        sock_path.to_string_lossy().into_owned(),
+    );
     if let Some(pid) = guard.pid {
         child_env.insert("SSH_AGENT_PID".into(), pid.to_string());
     }

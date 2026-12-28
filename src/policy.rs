@@ -60,7 +60,10 @@ pub fn is_valid_env_name(name: &str) -> bool {
 }
 
 pub fn is_valid_op_vault_id(vault: &str) -> bool {
-    vault.len() == 26 && vault.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    vault.len() == 26
+        && vault
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
 }
 
 pub fn allow_ref(policy: &ProfilePolicy, reference: &SecretRef) -> bool {
@@ -90,14 +93,16 @@ pub fn resolve_token_source(
             Ok(TokenSource::ExplicitRuntimeEnv)
         } else {
             Err(KeymakerError::Refusal(
-                "explicit runtime token variable missing or empty; ambient auth is never used".into(),
+                "explicit runtime token variable missing or empty; ambient auth is never used"
+                    .into(),
             ))
         }
     } else if has_profile_token {
         Ok(TokenSource::ProfileStore)
     } else {
         Err(KeymakerError::Refusal(
-            "profile token missing; provision this profile explicitly (ambient auth is never used)".into(),
+            "profile token missing; provision this profile explicitly (ambient auth is never used)"
+                .into(),
         ))
     }
 }
@@ -136,12 +141,21 @@ mod tests {
     fn missing_tokens_refuse_closed() {
         assert!(resolve_token_source(false, false, true).is_err());
         assert!(resolve_token_source(true, true, false).is_err());
-        assert_eq!(resolve_token_source(false, true, false).unwrap(), TokenSource::ProfileStore);
-        assert_eq!(resolve_token_source(true, false, true).unwrap(), TokenSource::ExplicitRuntimeEnv);
+        assert_eq!(
+            resolve_token_source(false, true, false).unwrap(),
+            TokenSource::ProfileStore
+        );
+        assert_eq!(
+            resolve_token_source(true, false, true).unwrap(),
+            TokenSource::ExplicitRuntimeEnv
+        );
     }
 
     #[test]
     fn uncertain_mutation_never_retries() {
-        assert_eq!(handle_mutation_outcome(MutationOutcome::UncertainTimeout), NextAction::StopUnknownNoRetry);
+        assert_eq!(
+            handle_mutation_outcome(MutationOutcome::UncertainTimeout),
+            NextAction::StopUnknownNoRetry
+        );
     }
 }

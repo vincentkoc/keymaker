@@ -2,7 +2,11 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
-#[command(name = "keymaker", version, about = "Scoped, vault-pinned credential and ephemeral SSH broker")]
+#[command(
+    name = "keymaker",
+    version,
+    about = "Scoped, vault-pinned credential and ephemeral SSH broker"
+)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Commands,
@@ -39,9 +43,7 @@ pub enum Commands {
         cmd: Vec<String>,
     },
     /// Check whether a literal SSH target is registered (reads no secrets)
-    SshTarget {
-        target: String,
-    },
+    SshTarget { target: String },
     /// Show bounded item/field metadata from a pinned vault (never returns secret values)
     Lookup {
         profile: String,

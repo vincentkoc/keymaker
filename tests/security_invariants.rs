@@ -34,7 +34,9 @@ fn setup_protected_config(tmp: &TempDir, toml_body: &str, token: Option<&str>) -
 #[cfg(unix)]
 fn install_fake_op(tmp: &TempDir) -> PathBuf {
     let bin = tmp.path().join("fake-op");
-    write_exec(&bin, r#"#!/usr/bin/env python3
+    write_exec(
+        &bin,
+        r#"#!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]
 if args == ['--version']: print('2.30.0'); sys.exit(0)
@@ -58,7 +60,8 @@ if args[:2] == ['item', 'list']:
     print(json.dumps([{'id': 'it1', 'title': 'Deploy Secret', 'category': 'API_CREDENTIAL', 'fields': [{'label': 'api_key', 'value': 'SUPER_SECRET_NEVER_PRINT'}]}]))
     sys.exit(0)
 sys.exit(2)
-"#);
+"#,
+    );
     bin
 }
 
@@ -67,7 +70,8 @@ sys.exit(2)
 fn run_scrubs_bootstrap_injects_scoped_secret_and_refuses_cross_vault() {
     let tmp = TempDir::new().unwrap();
     let fake_op = install_fake_op(&tmp);
-    let toml = format!(r#"
+    let toml = format!(
+        r#"
 version = 1
 [profiles.personal]
 backend = "1password"
@@ -76,7 +80,9 @@ token_store = "file"
 binary = "{}"
 [profiles.personal.keys]
 API_KEY = "op://{VAULT_A}/myitem/token"
-"#, fake_op.display());
+"#,
+        fake_op.display()
+    );
     let root = setup_protected_config(&tmp, &toml, Some("svc-tok-123"));
 
     let out = Command::new(env!("CARGO_BIN_EXE_keymaker"))
@@ -86,7 +92,11 @@ API_KEY = "op://{VAULT_A}/myitem/token"
         .env("LEAKED_URI", format!("op://{VAULT_A}/x/y"))
         .output()
         .unwrap();
-    assert!(out.status.success(), "stderr={}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("API_KEY=resolved-token"));
     assert!(!stdout.contains("OP_SERVICE_ACCOUNT_TOKEN"));
@@ -94,7 +104,14 @@ API_KEY = "op://{VAULT_A}/myitem/token"
 
     // Cross-vault reference must be refused with exit code 2
     let cross = Command::new(env!("CARGO_BIN_EXE_keymaker"))
-        .args(["run", "personal", "--env", &format!("BAD=op://{VAULT_B}/item/pw"), "--", "/usr/bin/true"])
+        .args([
+            "run",
+            "personal",
+            "--env",
+            &format!("BAD=op://{VAULT_B}/item/pw"),
+            "--",
+            "/usr/bin/true",
+        ])
         .env("KEYMAKER_CONFIG_DIR", &root)
         .output()
         .unwrap();
@@ -106,14 +123,17 @@ API_KEY = "op://{VAULT_A}/myitem/token"
 fn lookup_discards_secret_values_and_missing_token_never_uses_ambient() {
     let tmp = TempDir::new().unwrap();
     let fake_op = install_fake_op(&tmp);
-    let toml = format!(r#"
+    let toml = format!(
+        r#"
 version = 1
 [profiles.personal]
 backend = "1password"
 vaults = ["{VAULT_A}"]
 token_store = "file"
 binary = "{}"
-"#, fake_op.display());
+"#,
+        fake_op.display()
+    );
     let root = setup_protected_config(&tmp, &toml, Some("svc-tok-123"));
 
     let out = Command::new(env!("CARGO_BIN_EXE_keymaker"))
@@ -143,7 +163,8 @@ binary = "{}"
 fn ssh_agent_blocks_weak_dsa_key_and_doctor_flags_weak_ssh_ciphers() {
     let tmp = TempDir::new().unwrap();
     let fake_op = install_fake_op(&tmp);
-    let toml = format!(r#"
+    let toml = format!(
+        r#"
 version = 1
 [profiles.personal]
 backend = "1password"
@@ -155,7 +176,9 @@ profile = "personal"
 key_ref = "op://{VAULT_A}/k/private_key"
 public_key_ref = "op://{VAULT_A}/k/public_key_dsa"
 host = "weak.example.test"
-"#, fake_op.display());
+"#,
+        fake_op.display()
+    );
     let root = setup_protected_config(&tmp, &toml, Some("svc-tok-123"));
 
     let out = Command::new(env!("CARGO_BIN_EXE_keymaker"))
@@ -167,7 +190,11 @@ host = "weak.example.test"
     assert!(String::from_utf8_lossy(&out.stderr).contains("DSA"));
 
     let weak_ssh_cfg = tmp.path().join("ssh_config");
-    fs::write(&weak_ssh_cfg, "Host old\n  Ciphers 3des-cbc,aes128-cbc\n  MACs hmac-sha1\n").unwrap();
+    fs::write(
+        &weak_ssh_cfg,
+        "Host old\n  Ciphers 3des-cbc,aes128-cbc\n  MACs hmac-sha1\n",
+    )
+    .unwrap();
     let doc = Command::new(env!("CARGO_BIN_EXE_keymaker"))
         .args(["doctor"])
         .env("KEYMAKER_CONFIG_DIR", &root)
@@ -185,7 +212,8 @@ host = "weak.example.test"
 fn provision_preserves_prior_token_on_failed_verify_and_machine_binding_enforced() {
     let tmp = TempDir::new().unwrap();
     let fake_op = install_fake_op(&tmp);
-    let toml = format!(r#"
+    let toml = format!(
+        r#"
 version = 1
 machine_id = "pinned-host"
 [profiles.personal]
@@ -193,7 +221,9 @@ backend = "1password"
 vaults = ["{VAULT_A}"]
 token_store = "file"
 binary = "{}"
-"#, fake_op.display());
+"#,
+        fake_op.display()
+    );
     let root = setup_protected_config(&tmp, &toml, Some("good-old-token"));
 
     // Wrong host refused before secret access
@@ -216,10 +246,20 @@ binary = "{}"
         .spawn()
         .unwrap();
     use std::io::Write;
-    child.stdin.take().unwrap().write_all(b"bad-token\n").unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"bad-token\n")
+        .unwrap();
     let res = child.wait_with_output().unwrap();
     assert!(!res.status.success());
-    assert_eq!(fs::read_to_string(root.join("tokens/personal.token")).unwrap().trim(), "good-old-token");
+    assert_eq!(
+        fs::read_to_string(root.join("tokens/personal.token"))
+            .unwrap()
+            .trim(),
+        "good-old-token"
+    );
 }
 
 #[cfg(unix)]
@@ -228,29 +268,39 @@ fn ssh_agent_composes_with_custom_transport_and_isolates_ambient_sock() {
     let tmp = TempDir::new().unwrap();
     let fake_op = install_fake_op(&tmp);
     let fake_agent = tmp.path().join("fake-ssh-agent");
-    write_exec(&fake_agent, r#"#!/usr/bin/env python3
+    write_exec(
+        &fake_agent,
+        r#"#!/usr/bin/env python3
 import sys
 sock = sys.argv[sys.argv.index('-a') + 1]
 open(sock, 'w').write('ready')
 print(f'SSH_AUTH_SOCK={sock}; export SSH_AUTH_SOCK;')
 print('SSH_AGENT_PID=999999; export SSH_AGENT_PID;')
-"#);
+"#,
+    );
     let fake_add = tmp.path().join("fake-ssh-add");
-    write_exec(&fake_add, r#"#!/usr/bin/env python3
+    write_exec(
+        &fake_add,
+        r#"#!/usr/bin/env python3
 import sys
 data = sys.stdin.read()
 assert 'BEGIN OPENSSH PRIVATE KEY' in data
-"#);
+"#,
+    );
     let fake_mosh = tmp.path().join("fake-mosh");
-    write_exec(&fake_mosh, r#"#!/usr/bin/env python3
+    write_exec(
+        &fake_mosh,
+        r#"#!/usr/bin/env python3
 import os, sys
 sock = os.environ.get('SSH_AUTH_SOCK', '')
 assert sock != '/ambient/desktop.sock', 'ambient SSH_AUTH_SOCK leaked!'
 assert 'keymaker-agent-' in sock, f'unexpected sock: {sock}'
 print('MOSH_OK', sys.argv[1:])
-"#);
+"#,
+    );
 
-    let toml = format!(r#"
+    let toml = format!(
+        r#"
 version = 1
 [profiles.personal]
 backend = "1password"
@@ -263,19 +313,31 @@ key_ref = "op://{VAULT_A}/k/private_key"
 public_key_ref = "op://{VAULT_A}/k/public_key_ed"
 host = "builder.tailnet.test"
 fixed_command = "id"
-"#, fake_op.display());
+"#,
+        fake_op.display()
+    );
     let root = setup_protected_config(&tmp, &toml, Some("svc-tok-123"));
 
     // Composable ssh-agent works for mosh (or any transport) with zero mosh code in keymaker
     let out = Command::new(env!("CARGO_BIN_EXE_keymaker"))
-        .args(["ssh-agent", "builder", "--", fake_mosh.to_str().unwrap(), "builder.tailnet.test"])
+        .args([
+            "ssh-agent",
+            "builder",
+            "--",
+            fake_mosh.to_str().unwrap(),
+            "builder.tailnet.test",
+        ])
         .env("KEYMAKER_CONFIG_DIR", &root)
         .env("KEYMAKER_SSH_AGENT_BIN", &fake_agent)
         .env("KEYMAKER_SSH_ADD_BIN", &fake_add)
         .env("SSH_AUTH_SOCK", "/ambient/desktop.sock")
         .output()
         .unwrap();
-    assert!(out.status.success(), "stderr={}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(String::from_utf8_lossy(&out.stdout).contains("MOSH_OK ['builder.tailnet.test']"));
 
     // Hardened ssh refuses command override when fixed_command is configured
@@ -292,21 +354,29 @@ fixed_command = "id"
 fn offline_sops_age_bitwarden_and_vault_backends_enforce_pinning_and_strip_values() {
     let tmp = TempDir::new().unwrap();
     let fake_sops = tmp.path().join("fake-sops");
-    write_exec(&fake_sops, r#"#!/usr/bin/env python3
+    write_exec(
+        &fake_sops,
+        r#"#!/usr/bin/env python3
 import json, os, sys
 if sys.argv[1:] == ['--version']: print('3.9.0'); sys.exit(0)
 assert os.environ.get('SOPS_AGE_KEY') == 'AGE-SECRET-KEY-TEST'
 print(json.dumps({'github': {'token': 'offline-gh-tok'}}))
-"#);
+"#,
+    );
     let fake_bws = tmp.path().join("fake-bws");
-    write_exec(&fake_bws, r#"#!/usr/bin/env python3
+    write_exec(
+        &fake_bws,
+        r#"#!/usr/bin/env python3
 import json, os, sys
 if sys.argv[1:] == ['--version']: print('1.0.0'); sys.exit(0)
 assert os.environ.get('BWS_ACCESS_TOKEN') == 'bws-tok'
 print(json.dumps([{'id': 'sec1', 'key': 'DB_PASS', 'value': 'bws-super-secret'}]))
-"#);
+"#,
+    );
     let fake_vault = tmp.path().join("fake-vault");
-    write_exec(&fake_vault, r#"#!/usr/bin/env python3
+    write_exec(
+        &fake_vault,
+        r#"#!/usr/bin/env python3
 import json, os, sys
 if sys.argv[1:] == ['version']: print('Vault v1.18'); sys.exit(0)
 assert os.environ.get('VAULT_TOKEN') == 'hvs-tok'
@@ -314,9 +384,11 @@ if sys.argv[1:3] == ['kv', 'get']:
     print(json.dumps({'data': {'data': {'api_key': 'vault-super-secret'}}}))
 else:
     print(json.dumps(['app/prod']))
-"#);
+"#,
+    );
 
-    let toml = format!(r#"
+    let toml = format!(
+        r#"
 version = 1
 [profiles.offline]
 backend = "sops-age"
@@ -341,11 +413,19 @@ token_store = "file"
 binary = "{}"
 [profiles.hv.keys]
 API_KEY = "vault://kv/app/prod#api_key"
-"#, fake_sops.display(), fake_bws.display(), fake_vault.display());
+"#,
+        fake_sops.display(),
+        fake_bws.display(),
+        fake_vault.display()
+    );
 
     let root = setup_protected_config(&tmp, &toml, None);
     use std::os::unix::fs::PermissionsExt;
-    for (name, tok) in [("offline", "AGE-SECRET-KEY-TEST"), ("bw", "bws-tok"), ("hv", "hvs-tok")] {
+    for (name, tok) in [
+        ("offline", "AGE-SECRET-KEY-TEST"),
+        ("bw", "bws-tok"),
+        ("hv", "hvs-tok"),
+    ] {
         let p = root.join(format!("tokens/{name}.token"));
         fs::write(&p, format!("{tok}\n")).unwrap();
         fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
@@ -379,7 +459,14 @@ API_KEY = "vault://kv/app/prod#api_key"
     assert!(bw_lk.status.success());
     assert!(!String::from_utf8_lossy(&bw_lk.stdout).contains("bws-super-secret"));
     let bw_cross = Command::new(env!("CARGO_BIN_EXE_keymaker"))
-        .args(["run", "bw", "--env", "X=bws://proj-2/DB_PASS", "--", "/usr/bin/true"])
+        .args([
+            "run",
+            "bw",
+            "--env",
+            "X=bws://proj-2/DB_PASS",
+            "--",
+            "/usr/bin/true",
+        ])
         .env("KEYMAKER_CONFIG_DIR", &root)
         .output()
         .unwrap();
@@ -401,4 +488,157 @@ API_KEY = "vault://kv/app/prod#api_key"
     assert!(hv_lk.status.success());
     assert!(String::from_utf8_lossy(&hv_lk.stdout).contains("api_key"));
     assert!(!String::from_utf8_lossy(&hv_lk.stdout).contains("vault-super-secret"));
+}
+
+#[cfg(unix)]
+#[test]
+fn doc_backup_idempotent_verify_only_conflict_and_uncertain_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new().unwrap();
+    let state_file = tmp.path().join("vault-docs.json");
+    fs::write(&state_file, "[]").unwrap();
+    let fake_op = tmp.path().join("fake-op-doc");
+    write_exec(
+        &fake_op,
+        &format!(
+            r#"#!/usr/bin/env python3
+import json, os, sys
+state_path = {state_path!r}
+docs = json.load(open(state_path))
+args = sys.argv[1:]
+if args[:2] == ['item', 'list']:
+    print(json.dumps([{{'id': d['id'], 'title': d['title'], 'category': 'DOCUMENT'}} for d in docs]))
+    sys.exit(0)
+if args[:2] == ['document', 'get']:
+    for d in docs:
+        if d['id'] == args[2]:
+            sys.stdout.write(d['content'])
+            sys.exit(0)
+    sys.exit(1)
+if args[:2] == ['document', 'create']:
+    title = args[args.index('--title') + 1]
+    if title == 'fail-uncertain':
+        sys.exit(1)
+    content = sys.stdin.read()
+    new_id = f'doc-{{len(docs)+1}}'
+    docs.append({{'id': new_id, 'title': title, 'content': content}})
+    json.dump(docs, open(state_path, 'w'))
+    print(json.dumps({{'uuid': new_id}}))
+    sys.exit(0)
+sys.exit(2)
+"#,
+            state_path = state_file.to_str().unwrap()
+        ),
+    );
+
+    let toml = format!(
+        r#"
+version = 1
+[profiles.personal]
+backend = "1password"
+vaults = ["{VAULT_A}"]
+token_store = "file"
+binary = "{}"
+"#,
+        fake_op.display()
+    );
+    let root = setup_protected_config(&tmp, &toml, Some("svc-tok"));
+    let src_dir = tmp.path().join("priv");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::set_permissions(&src_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let src = src_dir.join("backup.bin");
+    fs::write(&src, "backup-payload-v1").unwrap();
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o600)).unwrap();
+
+    // verify-only fails when absent
+    let vo = Command::new(env!("CARGO_BIN_EXE_keymaker"))
+        .args([
+            "doc-backup",
+            "personal",
+            "--vault",
+            VAULT_A,
+            "--title",
+            "my-doc",
+            "--source",
+            src.to_str().unwrap(),
+            "--verify-only",
+        ])
+        .env("KEYMAKER_CONFIG_DIR", &root)
+        .output()
+        .unwrap();
+    assert_eq!(vo.status.code(), Some(2));
+
+    // first backup creates; second identical backup returns already_verified
+    let c1 = Command::new(env!("CARGO_BIN_EXE_keymaker"))
+        .args([
+            "doc-backup",
+            "personal",
+            "--vault",
+            VAULT_A,
+            "--title",
+            "my-doc",
+            "--source",
+            src.to_str().unwrap(),
+        ])
+        .env("KEYMAKER_CONFIG_DIR", &root)
+        .output()
+        .unwrap();
+    assert!(
+        c1.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&c1.stderr)
+    );
+    assert!(String::from_utf8_lossy(&c1.stdout).contains("created"));
+
+    let c2 = Command::new(env!("CARGO_BIN_EXE_keymaker"))
+        .args([
+            "doc-backup",
+            "personal",
+            "--vault",
+            VAULT_A,
+            "--title",
+            "my-doc",
+            "--source",
+            src.to_str().unwrap(),
+        ])
+        .env("KEYMAKER_CONFIG_DIR", &root)
+        .output()
+        .unwrap();
+    assert!(c2.status.success());
+    assert!(String::from_utf8_lossy(&c2.stdout).contains("already_verified"));
+
+    // changed content refuses conflict without overwriting
+    fs::write(&src, "backup-payload-v2-changed").unwrap();
+    let conflict = Command::new(env!("CARGO_BIN_EXE_keymaker"))
+        .args([
+            "doc-backup",
+            "personal",
+            "--vault",
+            VAULT_A,
+            "--title",
+            "my-doc",
+            "--source",
+            src.to_str().unwrap(),
+        ])
+        .env("KEYMAKER_CONFIG_DIR", &root)
+        .output()
+        .unwrap();
+    assert_eq!(conflict.status.code(), Some(2));
+
+    // ambiguous create failure returns Uncertain (exit code 3)
+    let unc = Command::new(env!("CARGO_BIN_EXE_keymaker"))
+        .args([
+            "doc-backup",
+            "personal",
+            "--vault",
+            VAULT_A,
+            "--title",
+            "fail-uncertain",
+            "--source",
+            src.to_str().unwrap(),
+        ])
+        .env("KEYMAKER_CONFIG_DIR", &root)
+        .output()
+        .unwrap();
+    assert_eq!(unc.status.code(), Some(3));
 }

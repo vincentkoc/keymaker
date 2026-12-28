@@ -19,8 +19,8 @@ pub fn default_config_root() -> Result<PathBuf, KeymakerError> {
     }
     #[cfg(not(windows))]
     {
-        let home = std::env::var("HOME")
-            .map_err(|_| KeymakerError::Refusal("HOME is unset".into()))?;
+        let home =
+            std::env::var("HOME").map_err(|_| KeymakerError::Refusal("HOME is unset".into()))?;
         Ok(PathBuf::from(home).join(".config").join("keymaker"))
     }
 }
@@ -84,9 +84,15 @@ pub fn read_private_file(path: &Path) -> Result<Vec<u8>, KeymakerError> {
     }
     let mut file = opts.open(path).map_err(|e| {
         if e.raw_os_error() == Some(libc_eloop()) {
-            KeymakerError::Refusal(format!("refusing symlinked private file: {}", path.display()))
+            KeymakerError::Refusal(format!(
+                "refusing symlinked private file: {}",
+                path.display()
+            ))
         } else {
-            KeymakerError::Refusal(format!("cannot open protected file {}: {e}", path.display()))
+            KeymakerError::Refusal(format!(
+                "cannot open protected file {}: {e}",
+                path.display()
+            ))
         }
     })?;
     let meta = file.metadata()?;
@@ -216,7 +222,9 @@ mod darwin_acl {
             if err.raw_os_error() == Some(libc::ENOENT) {
                 return Ok(());
             }
-            return Err(KeymakerError::Refusal(format!("macOS ACL inspection failed: {err}")));
+            return Err(KeymakerError::Refusal(format!(
+                "macOS ACL inspection failed: {err}"
+            )));
         }
         let mut root_uuid = [0u8; 16];
         let mut self_uuid = [0u8; 16];
@@ -225,30 +233,49 @@ mod darwin_acl {
                 || mbr_uid_to_uuid(libc::geteuid(), self_uuid.as_mut_ptr()) != 0
             {
                 acl_free(acl);
-                return Err(KeymakerError::Refusal("macOS ACL owner UUID resolution failed".into()));
+                return Err(KeymakerError::Refusal(
+                    "macOS ACL owner UUID resolution failed".into(),
+                ));
             }
             if acl_valid(acl) != 0 {
                 acl_free(acl);
                 return Err(KeymakerError::Refusal("macOS ACL validation failed".into()));
             }
-            let mut denied_mask: u64 = (1 << 2) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 8) | (1 << 10) | (1 << 12) | (1 << 13);
+            let mut denied_mask: u64 = (1 << 2)
+                | (1 << 4)
+                | (1 << 5)
+                | (1 << 6)
+                | (1 << 8)
+                | (1 << 10)
+                | (1 << 12)
+                | (1 << 13);
             if private {
                 denied_mask |= (1 << 1) | (1 << 3);
             }
             let mut entry: *mut c_void = std::ptr::null_mut();
             for idx in 0..129 {
-                let next = if idx == 0 { ACL_FIRST_ENTRY } else { ACL_NEXT_ENTRY };
+                let next = if idx == 0 {
+                    ACL_FIRST_ENTRY
+                } else {
+                    ACL_NEXT_ENTRY
+                };
                 if acl_get_entry(acl, next, &mut entry) != 0 {
                     break;
                 }
                 if idx == 128 {
                     acl_free(acl);
-                    return Err(KeymakerError::Refusal("macOS ACL exceeds entry bound".into()));
+                    return Err(KeymakerError::Refusal(
+                        "macOS ACL exceeds entry bound".into(),
+                    ));
                 }
                 let mut tag: c_int = 0;
-                if acl_get_tag_type(entry, &mut tag) != 0 || (tag != ACL_EXTENDED_ALLOW && tag != ACL_EXTENDED_DENY) {
+                if acl_get_tag_type(entry, &mut tag) != 0
+                    || (tag != ACL_EXTENDED_ALLOW && tag != ACL_EXTENDED_DENY)
+                {
                     acl_free(acl);
-                    return Err(KeymakerError::Refusal("unknown macOS ACL entry type".into()));
+                    return Err(KeymakerError::Refusal(
+                        "unknown macOS ACL entry type".into(),
+                    ));
                 }
                 if tag == ACL_EXTENDED_DENY {
                     continue;
@@ -256,7 +283,9 @@ mod darwin_acl {
                 let qual = acl_get_qualifier(entry);
                 if qual.is_null() {
                     acl_free(acl);
-                    return Err(KeymakerError::Refusal("macOS ACL principal unavailable".into()));
+                    return Err(KeymakerError::Refusal(
+                        "macOS ACL principal unavailable".into(),
+                    ));
                 }
                 let slice = std::slice::from_raw_parts(qual as *const u8, 16);
                 let owner = slice == root_uuid || slice == self_uuid;
@@ -264,12 +293,15 @@ mod darwin_acl {
                 let mut mask: u64 = 0;
                 if acl_get_permset_mask_np(entry, &mut mask) != 0 {
                     acl_free(acl);
-                    return Err(KeymakerError::Refusal("macOS ACL permset unavailable".into()));
+                    return Err(KeymakerError::Refusal(
+                        "macOS ACL permset unavailable".into(),
+                    ));
                 }
                 if !owner && (mask & denied_mask) != 0 {
                     acl_free(acl);
                     return Err(KeymakerError::Refusal(
-                        "macOS credential path ACL grants foreign access; preserve and review".into(),
+                        "macOS credential path ACL grants foreign access; preserve and review"
+                            .into(),
                     ));
                 }
             }
@@ -301,12 +333,12 @@ fn check_darwin_acl_fd(fd: std::os::unix::io::RawFd, private: bool) -> Result<()
     darwin_acl::check_fd(fd, private)
 }
 
-#[cfg(all(unix, not(target_os = "macos")))] 
+#[cfg(all(unix, not(target_os = "macos")))]
 fn check_darwin_acl_path(_path: &Path, _private: bool) -> Result<(), KeymakerError> {
     Ok(())
 }
 
-#[cfg(all(unix, not(target_os = "macos")))] 
+#[cfg(all(unix, not(target_os = "macos")))]
 fn check_darwin_acl_fd(_fd: std::os::unix::io::RawFd, _private: bool) -> Result<(), KeymakerError> {
     Ok(())
 }

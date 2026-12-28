@@ -15,7 +15,11 @@ impl SopsAgeBackend {
     fn sops_bin(ctx: &BackendContext) -> String {
         ctx.binary_override
             .clone()
-            .or_else(|| std::env::var("KEYMAKER_SOPS_BIN").ok().filter(|s| !s.is_empty()))
+            .or_else(|| {
+                std::env::var("KEYMAKER_SOPS_BIN")
+                    .ok()
+                    .filter(|s| !s.is_empty())
+            })
             .unwrap_or_else(|| "sops".into())
     }
 
@@ -61,7 +65,11 @@ fn walk_dot_path<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
 fn collect_leaf_paths(val: &Value, prefix: &str, out: &mut Vec<String>) {
     if let Some(map) = val.as_object() {
         for (k, v) in map {
-            let next = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
+            let next = if prefix.is_empty() {
+                k.clone()
+            } else {
+                format!("{prefix}.{k}")
+            };
             if v.is_object() {
                 collect_leaf_paths(v, &next, out);
             } else {
@@ -85,13 +93,16 @@ impl VaultBackend for SopsAgeBackend {
     }
 
     fn parse_ref(&self, raw: &str) -> Result<SecretRef, KeymakerError> {
-        let rest = raw
-            .strip_prefix("sops://")
-            .ok_or_else(|| KeymakerError::Refusal("sops-age reference must start with sops://".into()))?;
-        let (vault_file, dot_path) = rest.split_once('#').ok_or_else(|| {
-            KeymakerError::Refusal("sops-age reference must be sops://<vault-file>#<dot.path>".into())
+        let rest = raw.strip_prefix("sops://").ok_or_else(|| {
+            KeymakerError::Refusal("sops-age reference must start with sops://".into())
         })?;
-        if vault_file.is_empty() || dot_path.is_empty() || dot_path.split('.').any(|s| s.is_empty()) {
+        let (vault_file, dot_path) = rest.split_once('#').ok_or_else(|| {
+            KeymakerError::Refusal(
+                "sops-age reference must be sops://<vault-file>#<dot.path>".into(),
+            )
+        })?;
+        if vault_file.is_empty() || dot_path.is_empty() || dot_path.split('.').any(|s| s.is_empty())
+        {
             return Err(KeymakerError::Refusal("malformed sops:// reference".into()));
         }
         Ok(SecretRef {
@@ -110,13 +121,19 @@ impl VaultBackend for SopsAgeBackend {
         Ok(())
     }
 
-    fn resolve(&self, ctx: &BackendContext, reference: &SecretRef) -> Result<Zeroizing<String>, KeymakerError> {
+    fn resolve(
+        &self,
+        ctx: &BackendContext,
+        reference: &SecretRef,
+    ) -> Result<Zeroizing<String>, KeymakerError> {
         let doc = Self::decrypt_json(ctx, &reference.vault)?;
         let leaf = walk_dot_path(&doc, &reference.field).ok_or_else(|| {
             KeymakerError::Refusal("requested sops key path not found in encrypted file".into())
         })?;
         let s = leaf.as_str().ok_or_else(|| {
-            KeymakerError::Refusal("requested sops key path did not resolve to a string scalar".into())
+            KeymakerError::Refusal(
+                "requested sops key path did not resolve to a string scalar".into(),
+            )
         })?;
         Ok(Zeroizing::new(s.to_string()))
     }
@@ -134,7 +151,10 @@ impl VaultBackend for SopsAgeBackend {
         let q = query.map(|s| s.to_ascii_lowercase());
         let filtered: Vec<String> = paths
             .into_iter()
-            .filter(|p| q.as_ref().is_none_or(|needle| p.to_ascii_lowercase().contains(needle)))
+            .filter(|p| {
+                q.as_ref()
+                    .is_none_or(|needle| p.to_ascii_lowercase().contains(needle))
+            })
             .take(50)
             .collect();
         Ok(LookupResult {
