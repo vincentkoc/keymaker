@@ -186,6 +186,12 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
                 )));
             }
             let p = cfg.get_profile(&profile)?;
+            if p.token_store != store {
+                return Err(KeymakerError::Refusal(format!(
+                    "profile '{profile}' selects token_store '{}'; select 'file' in profiles.toml before provisioning to a file",
+                    p.token_store
+                )));
+            }
             let backend = backend_for(&p.backend)?;
             let mut buf = String::new();
             std::io::stdin().read_to_string(&mut buf)?;
@@ -302,6 +308,25 @@ fn run_doctor(root: &Path, cfg: &KeymakerConfig) -> Vec<DoctorFinding> {
                 f.component = format!("{}({name})", f.component);
                 findings.push(f);
             }
+        } else {
+            findings.push(DoctorFinding {
+                severity: "error".into(),
+                component: format!("profile:{name}"),
+                detail: format!("unknown backend '{}'", p.backend),
+            });
+        }
+        let token_store_error = match p.token_store.as_str() {
+            "file" | "none" => None,
+            "keychain" if cfg!(target_os = "macos") => None,
+            "keychain" => Some("keychain token store requires macOS".into()),
+            other => Some(format!("unsupported token store '{other}'")),
+        };
+        if let Some(detail) = token_store_error {
+            findings.push(DoctorFinding {
+                severity: "error".into(),
+                component: format!("profile:{name}"),
+                detail,
+            });
         }
     }
     for cf in scan_local_ssh_config() {
