@@ -1,0 +1,41 @@
+name: Bitwarden CLI end-to-end
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      authenticated:
+        description: Exercise a Bitwarden Secrets Manager fixture project
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  bws:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: ${{ github.event_name == 'workflow_dispatch' && inputs.authenticated && github.ref == 'refs/heads/main' && 'bws-e2e' || null }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Bitwarden Secrets Manager CLI
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/bitwarden/sdk-sm/releases/download/bws-v2.1.0/bws-x86_64-unknown-linux-gnu-2.1.0.zip \
+            --output "$RUNNER_TEMP/bws.zip"
+          printf '%s  %s\n' ba8233c3a4aee5d43e3c73bbd04d99e9bc5aba13bbbfd06d89b073abe732b860 "$RUNNER_TEMP/bws.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/bws.zip" bws -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - run: cargo build --locked
+      - run: bash tests/e2e/bws.sh smoke
+      - name: Exercise authenticated fixture
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.authenticated && github.ref == 'refs/heads/main' }}
+        env:
+          KEYMAKER_E2E_BWS_PROJECT: ${{ vars.KEYMAKER_E2E_BWS_PROJECT }}
+          KEYMAKER_BWS_SERVER_URL: ${{ vars.KEYMAKER_E2E_BWS_SERVER_URL }}
+          KEYMAKER_TOKEN_FIXTURE: ${{ secrets.KEYMAKER_E2E_BWS_TOKEN }}
+        run: bash tests/e2e/bws.sh authenticated
