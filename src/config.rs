@@ -135,6 +135,13 @@ impl KeymakerConfig {
         Ok(())
     }
 
+    pub fn bootstrap_env_names(&self) -> Vec<String> {
+        self.profiles
+            .values()
+            .filter_map(|p| p.runtime_env.clone())
+            .collect()
+    }
+
     pub fn get_profile(&self, name: &str) -> Result<&ProfileConfig, KeymakerError> {
         if !is_valid_profile_name(name) {
             return Err(KeymakerError::Refusal(format!(

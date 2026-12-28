@@ -1,6 +1,5 @@
 //! Read-only KeePass KDBX access through KeePassXC's CLI.
 use crate::backends::{BackendContext, DoctorFinding, LookupItem, LookupResult, VaultBackend};
-use crate::env_scrub::clean_process_env;
 use crate::error::KeymakerError;
 use crate::policy::SecretRef;
 use std::io::Write;
@@ -18,10 +17,8 @@ impl KeePassBackend {
     }
 
     fn command(ctx: &BackendContext) -> Command {
-        let mut cmd = Command::new(Self::binary(ctx));
-        cmd.env_clear()
-            .envs(clean_process_env())
-            .stderr(Stdio::null());
+        let mut cmd = ctx.command(Self::binary(ctx));
+        cmd.stderr(Stdio::null());
         cmd
     }
 
