@@ -37,20 +37,4 @@ jobs:
         working-directory: proofs
         run: |
           lake build
-          out="$(lake env lean --stdin <<'EOF'
-          import Keymaker.SecurityInvariants
-          #print axioms Keymaker.vault_pinning_non_escape
-          #print axioms Keymaker.unpinned_vault_always_refused
-          #print axioms Keymaker.never_uses_ambient_auth
-          #print axioms Keymaker.scrub_env_removes_all_blocked
-          #print axioms Keymaker.uncertain_mutation_never_retries
-          #print axioms Keymaker.failed_provision_preserves_prior_token
-          #print axioms Keymaker.strong_key_requirements
-          #print axioms Keymaker.weak_ciphers_rejected
-          EOF
-          )"
-          echo "$out"
-          if echo "$out" | grep -q sorryAx; then
-            echo 'ERROR: sorryAx found in Lean proofs!' >&2
-            exit 1
-          fi
+          lake env lean CheckAxioms.lean

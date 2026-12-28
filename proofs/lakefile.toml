@@ -2,5 +2,8 @@ name = "keymaker-proofs"
 version = "0.1.0"
 defaultTargets = ["Keymaker"]
 
+[leanOptions]
+warningAsError = true
+
 [[lean_lib]]
 name = "Keymaker"
