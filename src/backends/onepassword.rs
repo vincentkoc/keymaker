@@ -8,6 +8,7 @@ use crate::env_scrub::clean_process_env;
 use crate::error::KeymakerError;
 use crate::fs_guard::read_private_file;
 use crate::policy::{is_valid_op_vault_id, SecretRef};
+use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::io::Write;
@@ -16,6 +17,13 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 pub struct OnePasswordBackend;
+
+#[derive(Deserialize)]
+struct ListedItem {
+    id: String,
+    title: String,
+    category: String,
+}
 
 impl OnePasswordBackend {
     fn op_bin(ctx: &BackendContext) -> String {
@@ -250,19 +258,23 @@ impl VaultBackend for OnePasswordBackend {
         let source_bytes = read_private_file(&req.source_path)?;
         let expected_sha = hex::encode(Sha256::digest(&source_bytes));
 
-        let existing = self.lookup(ctx, &req.vault, None, None)?;
-        let matches: Vec<&LookupItem> = existing
-            .items
-            .iter()
-            .filter(|i| i.title == req.title)
-            .collect();
-        if matches.len() > 1 {
+        let listing = Self::run_op(
+            ctx,
+            &["item", "list", "--vault", &req.vault, "--format=json"],
+            None,
+            false,
+        )?;
+        let items: Vec<ListedItem> = serde_json::from_slice(&listing)
+            .map_err(|_| KeymakerError::Backend("invalid 1Password backup item listing".into()))?;
+        let mut matches = items.into_iter().filter(|item| item.title == req.title);
+        let existing = matches.next();
+        if matches.next().is_some() {
             return Err(KeymakerError::Refusal(
                 "multiple existing items match document title in vault; resolve conflict manually"
                     .into(),
             ));
         }
-        if let Some(found) = matches.first() {
+        if let Some(found) = existing {
             if found.category != "DOCUMENT" {
                 return Err(KeymakerError::Refusal(
                     "existing vault item with same title is not a DOCUMENT; refusing to overwrite"
@@ -285,7 +297,7 @@ impl VaultBackend for OnePasswordBackend {
                 status: DocBackupStatus::AlreadyVerified,
                 vault: req.vault.clone(),
                 title: req.title.clone(),
-                item_id: found.id.clone(),
+                item_id: found.id,
                 sha256: expected_sha,
             });
         }

@@ -1,7 +1,7 @@
 //! Filesystem, symlink (`O_NOFOLLOW`), permission, and Darwin ACL guards.
 
 use crate::error::KeymakerError;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -161,6 +161,34 @@ pub fn write_private_file_atomic(path: &Path, content: &[u8]) -> Result<(), Keym
         let _ = fs::remove_file(&tmp);
     })?;
     Ok(())
+}
+
+/// Keep the handle alive across the complete check-and-write operation.
+pub fn try_backup_lock(root: &Path, name: &str) -> Result<File, KeymakerError> {
+    let dir = root.join("backup-locks");
+    ensure_private_dir(&dir, true)?;
+    let path = dir.join(name);
+    check_windows_profile_boundary(&path)?;
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let lock = opts.open(&path)?;
+    if !lock.metadata()?.is_file() {
+        return Err(KeymakerError::Refusal(
+            "backup lock is not a regular file".into(),
+        ));
+    }
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(TryLockError::WouldBlock) => Err(KeymakerError::Refusal(
+            "another Keymaker process is working on this backup".into(),
+        )),
+        Err(TryLockError::Error(error)) => Err(error.into()),
+    }
 }
 
 #[cfg(unix)]
@@ -361,6 +389,15 @@ fn check_darwin_acl_fd(_fd: std::os::unix::io::RawFd, _private: bool) -> Result<
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn backup_lock_serializes_local_writers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let first = try_backup_lock(tmp.path(), "fixture").unwrap();
+        assert!(try_backup_lock(tmp.path(), "fixture").is_err());
+        drop(first);
+        assert!(try_backup_lock(tmp.path(), "fixture").is_ok());
+    }
 
     #[test]
     fn atomic_private_file_roundtrip() {

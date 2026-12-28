@@ -505,7 +505,10 @@ fn doc_backup_idempotent_verify_only_conflict_and_uncertain_failure() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = TempDir::new().unwrap();
     let state_file = tmp.path().join("vault-docs.json");
-    fs::write(&state_file, "[]").unwrap();
+    let existing: Vec<_> = (0..60)
+        .map(|i| serde_json::json!({"id": format!("decoy-{i}"), "title": format!("another-document-{i}")}))
+        .collect();
+    fs::write(&state_file, serde_json::to_vec(&existing).unwrap()).unwrap();
     let fake_op = tmp.path().join("fake-op-doc");
     write_exec(
         &fake_op,

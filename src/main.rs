@@ -11,6 +11,7 @@ use keymaker::store::{
     has_macos_keychain_token, load_profile_token, provision_file_token, token_file_path,
 };
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -226,6 +227,12 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
                 token,
                 binary_override: p.binary.clone(),
                 timeout_secs: 45,
+            };
+            let _lock = if verify_only || backend.name() != "1password" {
+                None
+            } else {
+                let name = hex::encode(Sha256::digest(format!("{vault}\0{title}").as_bytes()));
+                Some(keymaker::fs_guard::try_backup_lock(&root, &name)?)
             };
             let out = backend.doc_backup(
                 &ctx,
