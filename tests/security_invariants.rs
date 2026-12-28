@@ -373,11 +373,12 @@ fn ssh_agent_composes_with_custom_transport_and_isolates_ambient_sock() {
     write_exec(
         &fake_agent,
         r#"#!/usr/bin/env python3
-import sys
-sock = sys.argv[sys.argv.index('-a') + 1]
-open(sock, 'w').write('ready')
-print(f'SSH_AUTH_SOCK={sock}; export SSH_AUTH_SOCK;')
-print('SSH_AGENT_PID=999999; export SSH_AGENT_PID;')
+import socket, sys
+path = sys.argv[sys.argv.index('-a') + 1]
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+    sock.bind(path)
+    sock.listen()
+    sock.accept()
 "#,
     );
     let fake_add = tmp.path().join("fake-ssh-add");
@@ -385,8 +386,11 @@ print('SSH_AGENT_PID=999999; export SSH_AGENT_PID;')
         &fake_add,
         r#"#!/usr/bin/env python3
 import sys
-data = sys.stdin.read()
-assert 'BEGIN OPENSSH PRIVATE KEY' in data
+if sys.argv[1:] == ['-L']:
+    print('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockEd25519Key fixture')
+else:
+    data = sys.stdin.read()
+    assert 'BEGIN OPENSSH PRIVATE KEY' in data
 "#,
     );
     let fake_mosh = tmp.path().join("fake-mosh");

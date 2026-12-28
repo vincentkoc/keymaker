@@ -56,6 +56,8 @@ pub struct SshTargetConfig {
     pub ttl_seconds: u32,
     #[serde(default)]
     pub fixed_command: Option<String>,
+    #[serde(default)]
+    pub known_hosts: Option<PathBuf>,
 }
 
 fn default_ttl() -> u32 {
@@ -121,9 +123,22 @@ impl KeymakerConfig {
                     target.profile
                 )));
             }
-            if target.host.trim().is_empty() {
+            if target.host.trim().is_empty()
+                || target.host.starts_with('-')
+                || target.host.contains(char::is_whitespace)
+                || target.host.contains('@')
+            {
                 return Err(KeymakerError::Refusal(format!(
-                    "ssh target '{tname}' has empty host"
+                    "ssh target '{tname}' must name a literal SSH host"
+                )));
+            }
+            if target
+                .known_hosts
+                .as_ref()
+                .is_some_and(|path| !path.is_absolute())
+            {
+                return Err(KeymakerError::Refusal(format!(
+                    "ssh target '{tname}' requires an absolute known_hosts path"
                 )));
             }
             if target.ttl_seconds == 0 || target.ttl_seconds > 3600 {
