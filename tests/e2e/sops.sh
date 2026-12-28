@@ -14,8 +14,8 @@ age-keygen -o "$work/age.key" 2>/dev/null
 age-keygen -o "$work/wrong.key" 2>/dev/null
 recipient=$(age-keygen -y "$work/age.key")
 printf '%s\n' '{"app":{"password":"fixture-sops-secret","port":443},"other":"fixture-sops-other"}' > "$work/plain.json"
-sops encrypt --age "$recipient" --config /dev/null "$work/plain.json" > "$work/pinned.json"
-sops encrypt --age "$recipient" --config /dev/null "$work/plain.json" > "$work/unpinned.json"
+sops --config /dev/null encrypt --age "$recipient" "$work/plain.json" > "$work/pinned.json"
+sops --config /dev/null encrypt --age "$recipient" "$work/plain.json" > "$work/unpinned.json"
 rm -- "$work/plain.json"
 
 cat > "$KEYMAKER_CONFIG_DIR/profiles.toml" <<TOML
