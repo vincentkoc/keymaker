@@ -155,7 +155,7 @@ theorem strong_key_requirements (k : SshKeyKind) (h : allowSshKey k = true) :
   | rsa bits =>
       unfold allowSshKey at h
       simp only [decide_eq_true_eq] at h
-      refine ⟨by decide, by decide, ?_⟩
+      refine ⟨by simp, by simp, ?_⟩
       intro b hb
       cases hb
       exact h
