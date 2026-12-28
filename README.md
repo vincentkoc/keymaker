@@ -81,10 +81,12 @@ keymaker ssh-agent builder -- git ls-remote builder:team/app.git
 | Backend | Reference | Offline |
 | --- | --- | --- |
 | [1Password](src/backends/onepassword.rs) | `op://<vault-id>/<item>/<field>` | No |
-| [Bitwarden Secrets Manager](docs/BITWARDEN.md) | `bws://<project>/<secret>` | No |
+| [Bitwarden Secrets Manager (experimental)](docs/BITWARDEN.md) | `bws://<project>/<secret>` | No |
 | [HashiCorp Vault / OpenBao](src/backends/hashicorp_vault.rs) | `vault://<mount>/<path>#<field>` | No |
 | [SOPS + age](src/backends/sops_age.rs) | `sops://<file>#<dot.path>` | Yes |
 | [KeePass / KeePassXC](docs/KEEPASS.md) | `keepass://<absolute-file>#<entry-path>:<attribute>` | Yes |
+
+Bitwarden Secrets Manager is experimental: the real-CLI smoke test passes, but authenticated end-to-end verification is still pending. See [the starter issue](https://github.com/vincentkoc/keymaker/issues/17) to help verify the dedicated fixture.
 
 For 1Password, pin the 26-character lowercase alphanumeric vault ID, not its display name.
 
