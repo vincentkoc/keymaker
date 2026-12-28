@@ -28,14 +28,20 @@ impl BitwardenBackend {
                 "Bitwarden machine access token missing; ambient auth is never used".into(),
             ));
         }
-        let out = Command::new(Self::bws_bin(ctx))
-            .args(args)
+        let mut cmd = Command::new(Self::bws_bin(ctx));
+        cmd.args(args)
             .env_clear()
             .envs(clean_process_env())
             .env("BWS_ACCESS_TOKEN", ctx.token.as_str())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Ok(url) = std::env::var("KEYMAKER_BWS_SERVER_URL") {
+            if !url.trim().is_empty() {
+                cmd.env("BWS_SERVER_URL", url);
+            }
+        }
+        let out = cmd
             .output()
             .map_err(|e| KeymakerError::Backend(format!("failed to launch bws: {e}")))?;
         if !out.status.success() {
@@ -45,6 +51,46 @@ impl BitwardenBackend {
         }
         Ok(Zeroizing::new(out.stdout))
     }
+
+    fn project_secrets(ctx: &BackendContext, project: &str) -> Result<Vec<Value>, KeymakerError> {
+        let out = Self::run_bws(ctx, &["secret", "list", project, "--output", "json"])?;
+        parse_project_secrets(&out, project)
+    }
+}
+
+fn parse_project_secrets(bytes: &[u8], project: &str) -> Result<Vec<Value>, KeymakerError> {
+    let rows: Vec<Value> = serde_json::from_slice(bytes)
+        .map_err(|_| KeymakerError::Backend("invalid JSON from bws secret list".into()))?;
+    if rows
+        .iter()
+        .any(|row| row["projectId"].as_str() != Some(project))
+    {
+        return Err(KeymakerError::Refusal(
+            "Bitwarden returned a secret without matching project membership".into(),
+        ));
+    }
+    Ok(rows)
+}
+
+fn select_secret(rows: &[Value], selector: &str) -> Result<Zeroizing<String>, KeymakerError> {
+    let matches_id = |row: &&Value| row["id"].as_str() == Some(selector);
+    let matches_key = |row: &&Value| row["key"].as_str() == Some(selector);
+    let mut by_id = rows.iter().filter(matches_id);
+    let mut by_key = rows.iter().filter(matches_key);
+    let (row, duplicate) = match by_id.next() {
+        Some(row) => (Some(row), by_id.next().is_some()),
+        None => (by_key.next(), by_key.next().is_some()),
+    };
+    if duplicate {
+        return Err(KeymakerError::Refusal(
+            "ambiguous Bitwarden secret selector; use a unique secret ID".into(),
+        ));
+    }
+    row.and_then(|row| row["value"].as_str())
+        .map(|value| Zeroizing::new(value.to_owned()))
+        .ok_or_else(|| {
+            KeymakerError::Refusal("secret not found inside pinned Bitwarden project".into())
+        })
 }
 
 impl VaultBackend for BitwardenBackend {
@@ -100,24 +146,8 @@ impl VaultBackend for BitwardenBackend {
         ctx: &BackendContext,
         reference: &SecretRef,
     ) -> Result<Zeroizing<String>, KeymakerError> {
-        let out = Self::run_bws(
-            ctx,
-            &["secret", "list", &reference.vault, "--output", "json"],
-        )?;
-        let rows: Vec<Value> = serde_json::from_slice(&out)
-            .map_err(|_| KeymakerError::Backend("invalid JSON from bws secret list".into()))?;
-        for row in rows {
-            let id_match = row.get("id").and_then(Value::as_str) == Some(reference.item.as_str());
-            let key_match = row.get("key").and_then(Value::as_str) == Some(reference.item.as_str());
-            if id_match || key_match {
-                if let Some(val) = row.get("value").and_then(Value::as_str) {
-                    return Ok(Zeroizing::new(val.to_string()));
-                }
-            }
-        }
-        Err(KeymakerError::Refusal(
-            "secret not found inside pinned Bitwarden project".into(),
-        ))
+        let rows = Self::project_secrets(ctx, &reference.vault)?;
+        select_secret(&rows, &reference.item)
     }
 
     fn lookup(
@@ -127,9 +157,7 @@ impl VaultBackend for BitwardenBackend {
         query: Option<&str>,
         item: Option<&str>,
     ) -> Result<LookupResult, KeymakerError> {
-        let out = Self::run_bws(ctx, &["secret", "list", vault, "--output", "json"])?;
-        let rows: Vec<Value> = serde_json::from_slice(&out)
-            .map_err(|_| KeymakerError::Backend("invalid JSON from bws secret list".into()))?;
+        let rows = Self::project_secrets(ctx, vault)?;
         let q_lower = query.map(|s| s.to_ascii_lowercase());
         let mut items = Vec::new();
         for row in rows {
@@ -186,5 +214,31 @@ impl VaultBackend for BitwardenBackend {
                 detail: format!("Bitwarden CLI '{bin}' not found or not executable"),
             }],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_secret_list_must_attest_to_project_membership() {
+        let matching = br#"[{"projectId":"expected"}]"#;
+        let mismatch = br#"[{"projectId":"expected"},{"projectId":"different"}]"#;
+        let missing = br#"[{"projectId":null}]"#;
+        assert!(parse_project_secrets(matching, "expected").is_ok());
+        assert!(parse_project_secrets(mismatch, "expected").is_err());
+        assert!(parse_project_secrets(missing, "expected").is_err());
+    }
+
+    #[test]
+    fn duplicate_names_require_an_id() {
+        let rows = [
+            serde_json::json!({"id":"id-one", "key":"shared", "value":"one"}),
+            serde_json::json!({"id":"id-two", "key":"shared", "value":"two"}),
+            serde_json::json!({"id":"id-three", "key":"id-two", "value":"three"}),
+        ];
+        assert!(select_secret(&rows, "shared").is_err());
+        assert_eq!(select_secret(&rows, "id-two").unwrap().as_str(), "two");
     }
 }
