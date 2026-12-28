@@ -2,9 +2,7 @@
 
 # Keymaker
 
-Give an AI agent the key it needs without handing it the whole vault.
-
-Keymaker is part of [vstack](https://github.com/vincentkoc/vstack).
+Give an AI agent the key it needs without handing it the whole vault. Inject named secrets into a build or start a temporary SSH agent for a deployment. Keymaker is part of [vstack](https://github.com/vincentkoc/vstack).
 
 [![CI](https://github.com/vincentkoc/keymaker/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vincentkoc/keymaker/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-24634f)](LICENSE)
