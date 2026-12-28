@@ -60,6 +60,14 @@ def smoke(binary, release_version):
     run(str(binary.resolve()), "--help", stdout=subprocess.DEVNULL)
 
 
+def check_windows_imports(imports):
+    libraries = re.findall(r"(?im)^\s*DLL Name:\s*(\S+)", imports)
+    if not libraries:
+        raise ValueError("could not inspect Windows PE imports")
+    if any(name.upper().startswith(("VCRUNTIME", "MSVCP")) for name in libraries):
+        raise ValueError("Windows binary requires the Visual C++ redistributable")
+
+
 def check_archive(archive, target, release_version, binary_sha256):
     binary_name = "keymaker.exe" if target["system"] == "Windows" else "keymaker"
     expected = {binary_name, "LICENSE", "README.md"}
@@ -94,10 +102,17 @@ def build(target, output):
     output.mkdir(parents=True, exist_ok=True)
     if any(output.iterdir()):
         raise ValueError("artifact output must be empty")
-    run("cargo", "build", "--locked", "--release", "--target", target["target"])
+    build_env = os.environ.copy()
+    if target["system"] == "Windows":
+        build_env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS"] = "-C target-feature=+crt-static"
+    run("cargo", "build", "--locked", "--release", "--target", target["target"], env=build_env)
     binary_name = "keymaker.exe" if target["system"] == "Windows" else "keymaker"
     binary = ROOT / "target" / target["target"] / "release" / binary_name
     smoke(binary, release_version)
+    if target["system"] == "Windows":
+        objdump = shutil.which("llvm-objdump") or str(
+            Path(os.environ["ProgramFiles"]) / "LLVM/bin/llvm-objdump.exe")
+        check_windows_imports(run(objdump, "-p", str(binary), capture_output=True).stdout)
     binary_sha256 = digest(binary)
     assets = names(target, release_version)
     archive = output / assets[0]

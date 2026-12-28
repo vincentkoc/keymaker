@@ -88,5 +88,19 @@ class VersionTests(unittest.TestCase):
                 release.version()
 
 
+class WindowsImportTests(unittest.TestCase):
+    def test_system_libraries_are_allowed(self):
+        release.check_windows_imports("  DLL Name: KERNEL32.dll\n  DLL Name: ADVAPI32.dll\n")
+
+    def test_visual_cpp_runtime_is_rejected(self):
+        for name in ["VCRUNTIME140.dll", "vcruntime140_1.dll", "MSVCP140.dll"]:
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "redistributable"):
+                release.check_windows_imports(f"  DLL Name: {name}\n")
+
+    def test_unrecognized_inspection_output_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "could not inspect"):
+            release.check_windows_imports("unknown binary format")
+
+
 if __name__ == "__main__":
     unittest.main()
