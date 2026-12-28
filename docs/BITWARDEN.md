@@ -26,7 +26,7 @@ Linux VM. For authenticated verification, create a dedicated Secrets Manager
 project with a secret named `KEYMAKER_E2E` whose value is
 `keymaker-bws-e2e-value`. Give a fixture machine account read access to that project.
 
-In the repository's `bws-e2e` GitHub environment, add the
+Create the repository's `bws-e2e` GitHub environment with its deployment branch restricted to `main`. Add the
 `KEYMAKER_E2E_BWS_PROJECT` variable with the project UUID and the
 `KEYMAKER_E2E_BWS_TOKEN` secret with the machine account's access token.
 For a non-default endpoint add the `KEYMAKER_E2E_BWS_SERVER_URL` variable.
