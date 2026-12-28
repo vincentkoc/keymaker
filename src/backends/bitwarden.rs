@@ -4,7 +4,6 @@ use crate::backends::{BackendContext, DoctorFinding, LookupItem, LookupResult, V
 use crate::error::KeymakerError;
 use crate::policy::SecretRef;
 use serde_json::Value;
-use std::process::Stdio;
 use zeroize::Zeroizing;
 
 pub struct BitwardenBackend;
@@ -28,25 +27,13 @@ impl BitwardenBackend {
             ));
         }
         let mut cmd = ctx.command(Self::bws_bin(ctx));
-        cmd.args(args)
-            .env("BWS_ACCESS_TOKEN", ctx.token.as_str())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        cmd.args(args).env("BWS_ACCESS_TOKEN", ctx.token.as_str());
         if let Ok(url) = std::env::var("KEYMAKER_BWS_SERVER_URL") {
             if !url.trim().is_empty() {
                 cmd.env("BWS_SERVER_URL", url);
             }
         }
-        let out = cmd
-            .output()
-            .map_err(|e| KeymakerError::Backend(format!("failed to launch bws: {e}")))?;
-        if !out.status.success() {
-            return Err(KeymakerError::Backend(
-                "Bitwarden CLI command failed (output suppressed to prevent secret leaks)".into(),
-            ));
-        }
-        Ok(Zeroizing::new(out.stdout))
+        ctx.read_command(&mut cmd, "Bitwarden CLI", None)
     }
 
     fn project_secrets(ctx: &BackendContext, project: &str) -> Result<Vec<Value>, KeymakerError> {
@@ -199,8 +186,8 @@ impl VaultBackend for BitwardenBackend {
 
     fn doctor(&self, ctx: &BackendContext) -> Vec<DoctorFinding> {
         let bin = Self::bws_bin(ctx);
-        match ctx.command(&bin).arg("--version").output() {
-            Ok(out) if out.status.success() => vec![DoctorFinding {
+        match ctx.read_command(ctx.command(&bin).arg("--version"), "Bitwarden CLI", None) {
+            Ok(_) => vec![DoctorFinding {
                 severity: "ok".into(),
                 component: "backend:bitwarden".into(),
                 detail: format!("{bin} available"),

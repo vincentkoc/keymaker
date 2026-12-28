@@ -2,9 +2,7 @@
 use crate::backends::{BackendContext, DoctorFinding, LookupItem, LookupResult, VaultBackend};
 use crate::error::KeymakerError;
 use crate::policy::SecretRef;
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use zeroize::Zeroizing;
 
 const ATTRIBUTES: &[&str] = &["Password", "UserName", "URL", "Notes"];
@@ -16,38 +14,19 @@ impl KeePassBackend {
         ctx.binary_override.as_deref().unwrap_or("keepassxc-cli")
     }
 
-    fn command(ctx: &BackendContext) -> Command {
-        let mut cmd = ctx.command(Self::binary(ctx));
-        cmd.stderr(Stdio::null());
-        cmd
-    }
-
     fn read(ctx: &BackendContext, args: &[&str]) -> Result<Zeroizing<Vec<u8>>, KeymakerError> {
         if ctx.token.trim().is_empty() || ctx.token.contains(['\r', '\n', '\0']) {
             return Err(KeymakerError::Refusal(
                 "KeePassXC requires an explicit, non-empty, single-line database password".into(),
             ));
         }
-        let mut child = Self::command(ctx)
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .map_err(|e| KeymakerError::Backend(format!("failed to launch keepassxc-cli: {e}")))?;
-        let write_result = {
-            let mut stdin = child.stdin.take().expect("configured piped stdin");
-            stdin
-                .write_all(ctx.token.as_bytes())
-                .and_then(|_| stdin.write_all(b"\n"))
-        };
-        let out = child.wait_with_output()?;
-        let stdout = Zeroizing::new(out.stdout);
-        if write_result.is_err() || !out.status.success() {
-            return Err(KeymakerError::Backend(
-                "KeePassXC command failed (provider output suppressed)".into(),
-            ));
-        }
-        Ok(stdout)
+        let mut input = Zeroizing::new(ctx.token.as_bytes().to_vec());
+        input.push(b'\n');
+        ctx.read_command(
+            ctx.command(Self::binary(ctx)).args(args),
+            "KeePassXC",
+            Some(&input),
+        )
     }
 
     fn database_path(vault: &str) -> Result<(), KeymakerError> {
@@ -185,12 +164,13 @@ impl VaultBackend for KeePassBackend {
     }
 
     fn doctor(&self, ctx: &BackendContext) -> Vec<DoctorFinding> {
-        let available = Self::command(ctx)
-            .arg("--version")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success());
+        let available = ctx
+            .read_command(
+                ctx.command(Self::binary(ctx)).arg("--version"),
+                "KeePassXC",
+                None,
+            )
+            .is_ok();
         vec![DoctorFinding {
             severity: if available { "ok" } else { "error" }.into(),
             component: "backend:keepass".into(),
