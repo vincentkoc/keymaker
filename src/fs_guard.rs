@@ -5,6 +5,9 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+#[cfg(windows)]
+mod windows;
+
 pub fn default_config_root() -> Result<PathBuf, KeymakerError> {
     if let Ok(explicit) = std::env::var("KEYMAKER_CONFIG_DIR") {
         if !explicit.trim().is_empty() {
@@ -27,6 +30,8 @@ pub fn default_config_root() -> Result<PathBuf, KeymakerError> {
 
 pub fn ensure_private_dir(dir: &Path, create: bool) -> Result<(), KeymakerError> {
     check_windows_profile_boundary(dir)?;
+    #[cfg(windows)]
+    windows::check_ancestors(dir)?;
     if !dir.exists() {
         if !create {
             return Err(KeymakerError::Refusal(format!(
@@ -67,16 +72,22 @@ pub fn ensure_private_dir(dir: &Path, create: bool) -> Result<(), KeymakerError>
         }
         check_darwin_acl_path(dir, true)?;
     }
+    #[cfg(windows)]
+    windows::check_path(dir, true)?;
     Ok(())
 }
 
 pub fn read_private_file(path: &Path) -> Result<Vec<u8>, KeymakerError> {
     check_windows_profile_boundary(path)?;
+    #[cfg(windows)]
+    windows::check_ancestors(path)?;
     if let Some(parent) = path.parent() {
         ensure_private_dir(parent, false)?;
     }
     let mut opts = OpenOptions::new();
     opts.read(true);
+    #[cfg(windows)]
+    windows::no_follow(&mut opts);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -122,6 +133,8 @@ pub fn read_private_file(path: &Path) -> Result<Vec<u8>, KeymakerError> {
         }
         check_darwin_acl_fd(file.as_raw_fd(), true)?;
     }
+    #[cfg(windows)]
+    windows::check_handle(&file)?;
     let mut buf = Vec::new();
     file.read_to_end(&mut buf)?;
     Ok(buf)
@@ -129,6 +142,8 @@ pub fn read_private_file(path: &Path) -> Result<Vec<u8>, KeymakerError> {
 
 pub fn write_private_file_atomic(path: &Path, content: &[u8]) -> Result<(), KeymakerError> {
     check_windows_profile_boundary(path)?;
+    #[cfg(windows)]
+    windows::check_ancestors(path)?;
     let parent = path
         .parent()
         .ok_or_else(|| KeymakerError::Refusal("private file has no parent directory".into()))?;
@@ -140,6 +155,8 @@ pub fn write_private_file_atomic(path: &Path, content: &[u8]) -> Result<(), Keym
                 path.display()
             )));
         }
+        #[cfg(windows)]
+        windows::check_path(path, false)?;
     }
     let file_name = path
         .file_name()
@@ -153,7 +170,15 @@ pub fn write_private_file_atomic(path: &Path, content: &[u8]) -> Result<(), Keym
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
+    #[cfg(windows)]
+    windows::no_follow(&mut opts);
     let mut f = opts.open(&tmp)?;
+    #[cfg(windows)]
+    if let Err(error) = windows::check_handle(&f) {
+        drop(f);
+        let _ = fs::remove_file(&tmp);
+        return Err(error);
+    }
     f.write_all(content)?;
     f.sync_all()?;
     drop(f);
@@ -370,6 +395,44 @@ mod tests {
         let f = dir.join("token.txt");
         write_private_file_atomic(&f, b"hello-secret").unwrap();
         assert_eq!(read_private_file(&f).unwrap(), b"hello-secret");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_storage_checks_replacement_and_rejects_broad_acl() {
+        let tmp = tempfile::tempdir().unwrap();
+        let token = tmp.path().join("token");
+        write_private_file_atomic(&token, b"old").unwrap();
+        write_private_file_atomic(&token, b"new").unwrap();
+        assert_eq!(read_private_file(&token).unwrap(), b"new");
+
+        let status = std::process::Command::new("icacls.exe")
+            .arg(&token)
+            .args(["/grant", "*S-1-1-0:(R)"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(read_private_file(&token).is_err());
+        assert!(write_private_file_atomic(&token, b"another").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_storage_rejects_directory_reparse_points() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("real");
+        let link = tmp.path().join("link");
+        ensure_private_dir(&real, true).unwrap();
+        let status = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command",
+                "New-Item -ItemType Junction -Path $env:KEYMAKER_TEST_LINK -Target $env:KEYMAKER_TEST_REAL -ErrorAction Stop | Out-Null"])
+            .env("KEYMAKER_TEST_LINK", &link)
+            .env("KEYMAKER_TEST_REAL", &real)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(ensure_private_dir(&link, false).is_err());
+        fs::remove_dir(link).unwrap();
     }
 
     #[cfg(unix)]
