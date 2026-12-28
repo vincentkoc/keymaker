@@ -53,6 +53,14 @@ impl Drop for EphemeralAgentGuard {
             unsafe {
                 libc::kill(pid as libc::pid_t, libc::SIGTERM);
             }
+            #[cfg(windows)]
+            {
+                let _ = Command::new("taskkill")
+                    .args(["/F", "/PID", &pid.to_string()])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
         }
         let _ = std::fs::remove_dir_all(&self.sock_dir);
     }

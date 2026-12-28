@@ -28,6 +28,8 @@ pub struct ProfileConfig {
     #[serde(default = "default_token_store")]
     pub token_store: String,
     #[serde(default)]
+    pub keychain_service: Option<String>,
+    #[serde(default)]
     pub runtime_env: Option<String>,
     #[serde(default)]
     pub binary: Option<String>,

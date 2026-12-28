@@ -15,7 +15,7 @@ pub fn default_config_root() -> Result<PathBuf, KeymakerError> {
     {
         let base = std::env::var("LOCALAPPDATA")
             .map_err(|_| KeymakerError::Refusal("LOCALAPPDATA is unset".into()))?;
-        return Ok(PathBuf::from(base).join("keymaker"));
+        Ok(PathBuf::from(base).join("keymaker"))
     }
     #[cfg(not(windows))]
     {
@@ -347,6 +347,16 @@ fn check_darwin_acl_fd(_fd: std::os::unix::io::RawFd, _private: bool) -> Result<
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn atomic_private_file_roundtrip() {
+        let tmp = TempDir::new().unwrap();
+        let dir = tmp.path().join("km-rt");
+        ensure_private_dir(&dir, true).unwrap();
+        let f = dir.join("token.txt");
+        write_private_file_atomic(&f, b"hello-secret").unwrap();
+        assert_eq!(read_private_file(&f).unwrap(), b"hello-secret");
+    }
 
     #[cfg(unix)]
     #[test]

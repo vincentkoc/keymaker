@@ -39,7 +39,10 @@ pub fn load_profile_token(
 
     let loaded = match profile.token_store.as_str() {
         "file" => load_file_token(root, profile_name)?,
-        "keychain" => load_macos_keychain_token(profile_name)?,
+        "keychain" => load_macos_keychain_token(
+            profile.keychain_service.as_deref().unwrap_or("keymaker"),
+            profile_name,
+        )?,
         "none" => return Ok(Zeroizing::new(String::new())),
         other => {
             return Err(KeymakerError::Refusal(format!(
@@ -82,7 +85,10 @@ fn load_file_token(root: &Path, profile_name: &str) -> Result<Zeroizing<String>,
     Ok(Zeroizing::new(raw.trim().to_string()))
 }
 
-fn load_macos_keychain_token(profile_name: &str) -> Result<Zeroizing<String>, KeymakerError> {
+fn load_macos_keychain_token(
+    service: &str,
+    profile_name: &str,
+) -> Result<Zeroizing<String>, KeymakerError> {
     if !cfg!(target_os = "macos") {
         return Err(KeymakerError::Refusal(
             "keychain token_store is only available on macOS".into(),
@@ -92,7 +98,7 @@ fn load_macos_keychain_token(profile_name: &str) -> Result<Zeroizing<String>, Ke
         .args([
             "find-generic-password",
             "-s",
-            "keymaker",
+            service,
             "-a",
             profile_name,
             "-w",
