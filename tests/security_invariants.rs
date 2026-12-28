@@ -372,7 +372,8 @@ print(json.dumps({'github': {'token': 'offline-gh-tok'}}))
 import json, os, sys
 if sys.argv[1:] == ['--version']: print('1.0.0'); sys.exit(0)
 assert os.environ.get('BWS_ACCESS_TOKEN') == 'bws-tok'
-print(json.dumps([{'id': 'sec1', 'key': 'DB_PASS', 'value': 'bws-super-secret'}]))
+assert sys.argv[1:] == ['secret', 'list', 'proj-1', '--output', 'json']
+print(json.dumps([{'id': 'sec1', 'projectId': 'proj-1', 'key': 'DB_PASS', 'value': 'bws-super-secret'}]))
 "#,
     );
     let fake_vault = tmp.path().join("fake-vault");
@@ -458,8 +459,14 @@ API_KEY = "vault://kv/app/prod#api_key"
         .env("KEYMAKER_CONFIG_DIR", &root)
         .output()
         .unwrap();
-    assert!(bw_lk.status.success());
-    assert!(!String::from_utf8_lossy(&bw_lk.stdout).contains("bws-super-secret"));
+    assert!(
+        bw_lk.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&bw_lk.stderr)
+    );
+    let bw_meta = String::from_utf8_lossy(&bw_lk.stdout);
+    assert!(bw_meta.contains("DB_PASS"));
+    assert!(!bw_meta.contains("bws-super-secret"));
     let bw_cross = Command::new(env!("CARGO_BIN_EXE_keymaker"))
         .args([
             "run",
