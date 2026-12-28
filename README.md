@@ -14,6 +14,28 @@ A build agent needs a staging token. Your deployment tool needs an SSH key for o
 
 Each profile lists the vaults, projects, mounts or files it can use. Giving the upstream account access to another vault doesn’t add that vault to the profile.
 
+## Install
+
+On macOS or Linux, install the binary with Homebrew:
+
+```sh
+brew install vincentkoc/tap/keymaker
+```
+
+You can also download a native archive from [GitHub Releases](https://github.com/vincentkoc/keymaker/releases/latest). Choose Linux x86-64 or ARM64, macOS Intel or Apple Silicon, or Windows x86-64. Check the archive against the release's `sha256sums.txt`, extract it, and put `keymaker` (or `keymaker.exe`) on your `PATH`. The release manifest records the source revision and binary hashes. macOS archives are not Developer ID signed or notarized.
+
+Linux packages are tested on Ubuntu 22.04 and Rocky Linux 9. After downloading and verifying the package for your architecture, install it with:
+
+```sh
+# Ubuntu 22.04 x86-64; use arm64 instead of amd64 on ARM64.
+sudo dpkg -i ./keymaker_0.1.0_amd64.deb
+
+# Rocky Linux 9 x86-64; use aarch64 instead of x86_64 on ARM64.
+sudo rpm -i ./keymaker-0.1.0-1.x86_64.rpm
+```
+
+Backend tools such as `op`, `bws`, `vault`, `sops`, or `keepassxc-cli` are installed separately. The source-install walkthrough below works without a vault account.
+
 ## Try it without a vault
 
 Install from source with Git and stable Rust (Cargo). The first build downloads dependencies. Make sure Cargo’s `bin` directory is on your `PATH`.
