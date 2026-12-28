@@ -1,0 +1,6 @@
+name = "keymaker-proofs"
+version = "0.1.0"
+defaultTargets = ["Keymaker"]
+
+[[lean_lib]]
+name = "Keymaker"

@@ -1,0 +1,4 @@
+/target
+/proofs/.lake
+*.swp
+.DS_Store
