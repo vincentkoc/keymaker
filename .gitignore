@@ -1,4 +1,7 @@
 /target
+/release
+/incoming
+__pycache__/
 /proofs/.lake
 *.swp
 .DS_Store

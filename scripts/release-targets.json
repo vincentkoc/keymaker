@@ -1,0 +1,7 @@
+[
+  {"target":"x86_64-unknown-linux-musl","runner":"ubuntu-24.04","system":"Linux","machine":"x86_64","extension":"tar.gz","deb_arch":"amd64","rpm_arch":"x86_64","nfpm_archive":"Linux_x86_64","nfpm_sha256":"494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15"},
+  {"target":"aarch64-unknown-linux-musl","runner":"ubuntu-24.04-arm","system":"Linux","machine":"aarch64","extension":"tar.gz","deb_arch":"arm64","rpm_arch":"aarch64","nfpm_archive":"Linux_arm64","nfpm_sha256":"c8fbda66464c76d0dff238ac6edbca5d818c14b333a10611f7dd9a492b7cefde"},
+  {"target":"x86_64-apple-darwin","runner":"macos-15-intel","system":"Darwin","machine":"x86_64","extension":"tar.gz"},
+  {"target":"aarch64-apple-darwin","runner":"macos-15","system":"Darwin","machine":"arm64","extension":"tar.gz"},
+  {"target":"x86_64-pc-windows-msvc","runner":"windows-2025","system":"Windows","machine":"AMD64","extension":"zip"}
+]
