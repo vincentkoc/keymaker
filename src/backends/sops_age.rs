@@ -1,7 +1,6 @@
-//! Offline SOPS + age encrypted file backend (`supports_offline() == true`, zero network calls).
+//! Offline-capable SOPS + age encrypted file backend.
 
 use crate::backends::{BackendContext, DoctorFinding, LookupItem, LookupResult, VaultBackend};
-use crate::env_scrub::clean_process_env;
 use crate::error::KeymakerError;
 use crate::policy::SecretRef;
 use serde_json::Value;
@@ -32,10 +31,15 @@ impl SopsAgeBackend {
         let mut cmd = Command::new(Self::sops_bin(ctx));
         cmd.args(["-d", "--output-type", "json", vault_file])
             .env_clear()
-            .envs(clean_process_env())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // Preserve executable lookup without exposing the caller's default age and SSH keys.
+        for key in ["PATH", "SystemRoot"] {
+            if let Some(value) = std::env::var_os(key) {
+                cmd.env(key, value);
+            }
+        }
         if Path::new(ctx.token.as_str()).is_file() {
             cmd.env("SOPS_AGE_KEY_FILE", ctx.token.as_str());
         } else {
