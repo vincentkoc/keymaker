@@ -4,6 +4,8 @@
 
 Donnez à un agent d’IA la clé dont il a besoin sans lui ouvrir tout le coffre-fort.
 
+Keymaker fait partie de [vstack](https://github.com/vincentkoc/vstack).
+
 [![Intégration continue](https://github.com/vincentkoc/keymaker/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vincentkoc/keymaker/actions/workflows/ci.yml)
 [![Licence MIT](https://img.shields.io/badge/license-MIT-24634f)](../../LICENSE)
 [![Soutenir le projet](https://img.shields.io/badge/Sponsor-vincentkoc-bd4574)](https://github.com/sponsors/vincentkoc)

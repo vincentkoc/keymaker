@@ -4,6 +4,8 @@
 
 Gib einem KI-Agenten den Schlüssel, den er braucht, ohne ihm gleich den ganzen Tresor zu öffnen.
 
+Keymaker ist Teil von [vstack](https://github.com/vincentkoc/vstack).
+
 [![CI](https://github.com/vincentkoc/keymaker/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vincentkoc/keymaker/actions/workflows/ci.yml)
 [![MIT-Lizenz](https://img.shields.io/badge/license-MIT-24634f)](../../LICENSE)
 [![Projekt unterstützen](https://img.shields.io/badge/Sponsor-vincentkoc-bd4574)](https://github.com/sponsors/vincentkoc)

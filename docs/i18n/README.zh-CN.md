@@ -4,6 +4,8 @@
 
 只把 AI 智能体需要的那把钥匙交给它，不必把整个保险库都交出去。
 
+Keymaker 是 [vstack](https://github.com/vincentkoc/vstack) 的一部分。
+
 [![持续集成](https://github.com/vincentkoc/keymaker/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vincentkoc/keymaker/actions/workflows/ci.yml)
 [![MIT 许可证](https://img.shields.io/badge/license-MIT-24634f)](../../LICENSE)
 [![赞助](https://img.shields.io/badge/Sponsor-vincentkoc-bd4574)](https://github.com/sponsors/vincentkoc)
