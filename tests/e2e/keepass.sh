@@ -15,7 +15,7 @@ printf '%s\n' 'fixture-unlock' | keepassxc-cli mkdir -q "$database" Apps
 printf '%s\n' 'fixture-unlock' 'fixture-entry-value' | keepassxc-cli add -q -p \
   --username fixture-entry-user "$database" Apps/Example
 printf '%s\n' 'fixture-unlock' 'fixture-root-value' | keepassxc-cli add -q -p \
-  "$database" Example
+  "$database" /Example
 cp "$database" "$work/unpinned.kdbx"
 
 cat > "$KEYMAKER_CONFIG_DIR/profiles.toml" <<TOML
