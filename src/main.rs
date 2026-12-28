@@ -7,7 +7,9 @@ use keymaker::env_scrub::clean_process_env;
 use keymaker::error::KeymakerError;
 use keymaker::policy::{check_ref, is_valid_env_name};
 use keymaker::ssh::{query_ssh_target, run_hardened_ssh, run_with_ephemeral_agent};
-use keymaker::store::{load_profile_token, provision_file_token, token_file_path};
+use keymaker::store::{
+    has_macos_keychain_token, load_profile_token, provision_file_token, token_file_path,
+};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -245,6 +247,10 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
                     .unwrap_or(false);
                 let present = match p.token_store.as_str() {
                     "file" => token_file_path(&root, name).is_file(),
+                    "keychain" => has_macos_keychain_token(
+                        p.keychain_service.as_deref().unwrap_or("keymaker"),
+                        name,
+                    ),
                     "none" => true,
                     _ => false,
                 };
@@ -292,7 +298,10 @@ fn run_doctor(root: &Path, cfg: &KeymakerConfig) -> Vec<DoctorFinding> {
                 binary_override: p.binary.clone(),
                 timeout_secs: 10,
             };
-            findings.extend(backend.doctor(&ctx));
+            for mut f in backend.doctor(&ctx) {
+                f.component = format!("{}({name})", f.component);
+                findings.push(f);
+            }
         }
     }
     for cf in scan_local_ssh_config() {

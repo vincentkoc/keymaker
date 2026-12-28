@@ -177,8 +177,22 @@ fn libc_eloop() -> i32 {
 fn check_windows_profile_boundary(path: &Path) -> Result<(), KeymakerError> {
     let profile = std::env::var("USERPROFILE")
         .map_err(|_| KeymakerError::Refusal("USERPROFILE is unset".into()))?;
-    let profile_path = PathBuf::from(profile);
-    if !path.starts_with(&profile_path) {
+    let profile_canon = fs::canonicalize(&profile).unwrap_or_else(|_| PathBuf::from(&profile));
+    let mut probe = path.to_path_buf();
+    while !probe.exists() {
+        match probe.parent() {
+            Some(parent) => probe = parent.to_path_buf(),
+            None => break,
+        }
+    }
+    let probe_canon = fs::canonicalize(&probe).unwrap_or(probe);
+    let p_str = profile_canon.to_string_lossy().to_ascii_lowercase();
+    let t_str = probe_canon.to_string_lossy().to_ascii_lowercase();
+    let boundary_ok = t_str == p_str
+        || t_str
+            .strip_prefix(&p_str)
+            .is_some_and(|rest| rest.starts_with('\\') || rest.starts_with('/'));
+    if !boundary_ok {
         return Err(KeymakerError::Refusal(
             "Windows credential paths must stay inside the current user's profile".into(),
         ));

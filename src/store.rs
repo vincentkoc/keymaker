@@ -85,6 +85,19 @@ fn load_file_token(root: &Path, profile_name: &str) -> Result<Zeroizing<String>,
     Ok(Zeroizing::new(raw.trim().to_string()))
 }
 
+pub fn has_macos_keychain_token(service: &str, profile_name: &str) -> bool {
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    Command::new("/usr/bin/security")
+        .args(["find-generic-password", "-s", service, "-a", profile_name])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
 fn load_macos_keychain_token(
     service: &str,
     profile_name: &str,
