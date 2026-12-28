@@ -270,6 +270,45 @@ host = "weak.example.test"
     assert!(doc_out.contains("hmac-sha1"));
 }
 
+#[test]
+fn doctor_reports_unsupported_profile_settings_and_provision_matches_store() {
+    let tmp = TempDir::new().unwrap();
+    let fake_op = install_fake_op(&tmp);
+    let toml = format!(
+        r#"
+[profiles.invalid]
+backend = "unknown"
+vaults = ["{VAULT_A}"]
+token_store = "unsupported"
+
+[profiles.runtime]
+backend = "op"
+vaults = ["{VAULT_A}"]
+token_store = "none"
+binary = "{}"
+"#,
+        fake_op.display()
+    );
+    let root = setup_protected_config(&tmp, &toml, None);
+    let doctor = Command::new(env!("CARGO_BIN_EXE_keymaker"))
+        .arg("doctor")
+        .env("KEYMAKER_CONFIG_DIR", &root)
+        .output()
+        .unwrap();
+    assert_eq!(doctor.status.code(), Some(1));
+    let findings = String::from_utf8(doctor.stdout).unwrap();
+    assert!(findings.contains("unknown backend"));
+    assert!(findings.contains("unsupported token store"));
+    let provision = Command::new(env!("CARGO_BIN_EXE_keymaker"))
+        .args(["provision", "runtime", "--stdin"])
+        .env("KEYMAKER_CONFIG_DIR", &root)
+        .output()
+        .unwrap();
+    assert_eq!(provision.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&provision.stderr).contains("selects token_store"));
+    assert!(!root.join("tokens/runtime.token").exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn provision_preserves_prior_token_on_failed_verify_and_machine_binding_enforced() {
