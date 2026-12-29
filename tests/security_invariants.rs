@@ -859,3 +859,25 @@ keychain_path = "{}"
     fs::write(root.join("tokens/personal.token"), "changed-enrollment\n").unwrap();
     assert!(!command(&args).status().unwrap().success());
 }
+
+#[test]
+fn concurrent_private_directory_creation_is_never_observed_as_public() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Barrier;
+
+    let tmp = TempDir::new().unwrap();
+    let directory = tmp.path().join("cache-locks");
+    let barrier = Barrier::new(8);
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                barrier.wait();
+                keymaker::fs_guard::ensure_private_dir(&directory, true).unwrap();
+                assert_eq!(
+                    fs::metadata(&directory).unwrap().permissions().mode() & 0o077,
+                    0,
+                );
+            });
+        }
+    });
+}
