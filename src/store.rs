@@ -293,18 +293,32 @@ mod native_keychain {
         use security_framework::os::macos::keychain::CreateOptions;
         use std::path::PathBuf;
         use std::process::{Command, Stdio};
+        use std::time::Instant;
         use tempfile::TempDir;
+
+        fn phase<T>(name: &str, run: impl FnOnce() -> T) -> T {
+            eprintln!("Keychain fixture: {name} started");
+            let start = Instant::now();
+            let result = run();
+            eprintln!(
+                "Keychain fixture: {name} finished in {} ms",
+                start.elapsed().as_millis()
+            );
+            result
+        }
 
         struct FixtureKeychain(PathBuf);
 
         impl Drop for FixtureKeychain {
             fn drop(&mut self) {
-                let _ = Command::new("/usr/bin/security")
-                    .arg("delete-keychain")
-                    .arg(&self.0)
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
+                let _ = phase("delete keychain", || {
+                    Command::new("/usr/bin/security")
+                        .arg("delete-keychain")
+                        .arg(&self.0)
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status()
+                });
             }
         }
 
@@ -347,41 +361,52 @@ mod native_keychain {
             );
             let directory = TempDir::new().unwrap();
             let fixture = FixtureKeychain(directory.path().join("profile.keychain-db"));
-            let keychain = CreateOptions::new()
-                .password("synthetic keychain fixture password")
-                .create(&fixture.0)
-                .unwrap();
+            let keychain = phase("create keychain", || {
+                CreateOptions::new()
+                    .password("synthetic keychain fixture password")
+                    .create(&fixture.0)
+                    .unwrap()
+            });
             let service = "com.example.keymaker.profile-test";
             let account = "example";
-            keychain
-                .add_generic_password(service, account, b"  synthetic-token\n")
-                .unwrap();
-            keychain
-                .add_generic_password(service, "invalid", b"\xff")
-                .unwrap();
-            keychain
-                .add_generic_password(service, "empty", b"")
-                .unwrap();
+            phase("insert valid item", || {
+                keychain
+                    .add_generic_password(service, account, b"  synthetic-token\n")
+                    .unwrap()
+            });
+            phase("insert invalid item", || {
+                keychain
+                    .add_generic_password(service, "invalid", b"\xff")
+                    .unwrap()
+            });
+            phase("insert empty item", || {
+                keychain
+                    .add_generic_password(service, "empty", b"")
+                    .unwrap()
+            });
 
             let search = Some(std::slice::from_ref(&keychain));
-            assert!(present(service, account, search).unwrap());
-            assert!(!present(service, "different", search).unwrap());
-            assert_eq!(
-                load(service, account, search).unwrap().as_str(),
-                "synthetic-token"
-            );
-            assert!(load(service, "empty", search).unwrap().is_empty());
-            assert!(load(service, "invalid", search).is_err());
-            let missing = load(service, "different", search).unwrap_err();
+            assert!(phase("check presence", || present(service, account, search)).unwrap());
+            assert!(!phase("check absence", || present(service, "different", search)).unwrap());
+            let token = phase("read valid item", || load(service, account, search)).unwrap();
+            assert_eq!(token.as_str(), "synthetic-token");
+            assert!(phase("read empty item", || load(service, "empty", search))
+                .unwrap()
+                .is_empty());
+            assert!(phase("read invalid item", || load(service, "invalid", search)).is_err());
+            let missing =
+                phase("read missing item", || load(service, "different", search)).unwrap_err();
             assert!(missing.to_string().contains("OSStatus -25300"));
 
-            let locked = Command::new("/usr/bin/security")
-                .arg("lock-keychain")
-                .arg(&fixture.0)
-                .status()
-                .unwrap();
+            let locked = phase("lock keychain", || {
+                Command::new("/usr/bin/security")
+                    .arg("lock-keychain")
+                    .arg(&fixture.0)
+                    .status()
+                    .unwrap()
+            });
             assert!(locked.success());
-            let error = load(service, account, search).unwrap_err();
+            let error = phase("read locked item", || load(service, account, search)).unwrap_err();
             assert!(error.to_string().contains("OSStatus -25308"), "{error}");
         }
     }

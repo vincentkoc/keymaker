@@ -31,7 +31,7 @@ jobs:
         timeout-minutes: 2
         env:
           KEYMAKER_TEST_NATIVE_PROFILE_KEYCHAIN: "1"
-        run: cargo test --locked --lib native_profile_token_reads_only_the_selected_item_without_prompts -- --ignored
+        run: cargo test --locked --lib native_profile_token_reads_only_the_selected_item_without_prompts -- --ignored --nocapture
       - name: Qualify the macOS Keychain cache
         if: runner.os == 'macOS'
         env:
