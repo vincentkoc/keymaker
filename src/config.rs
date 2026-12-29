@@ -155,10 +155,10 @@ impl KeymakerConfig {
                         .is_some_and(|path| Path::new(path).is_absolute())
                     || (cache.store == "systemd" && cache.keychain_path.is_some())
                     || cache.keys.is_empty()
-                    || !cache.keys.iter().all(|key| {
-                        matches!(key.as_str(), "EXAMPLE_API_KEY" | "ANOTHER_EXAMPLE_API_KEY")
-                            && p.keys.contains_key(key)
-                    })
+                    || !cache
+                        .keys
+                        .iter()
+                        .all(|key| crate::cache::key_supported(key, p.keys.contains_key(key)))
                     || cache
                         .keychain_path
                         .as_ref()

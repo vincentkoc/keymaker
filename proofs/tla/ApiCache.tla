@@ -1,6 +1,7 @@
 ----------------------------- MODULE ApiCache -----------------------------
 EXTENDS Naturals, Integers
 
+\* This model starts after a registered API key has been selected for caching.
 CONSTANTS Clients, Fresh, MaxAge, Cooldown, ClockLimit
 
 VARIABLES clock, generation, storedGeneration, fetchedAt, retryAt, owner, startedGeneration,

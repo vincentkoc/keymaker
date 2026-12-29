@@ -13,6 +13,10 @@ fn lean_and_rust_share_policy_cases() {
                 let keep = scrub_pairs_excluding([(*key, *value)], &names).contains_key(*key);
                 matches!((*expectation, keep), ("keep", true) | ("drop", false))
             }
+            ["cache-key", name, registered, expected] => {
+                keymaker::cache::key_supported(name, registered.parse::<bool>().unwrap())
+                    == expected.parse::<bool>().unwrap()
+            }
             ["cache-store", platform, store, expected] => {
                 keymaker::cache::store_supported(platform, store)
                     == expected.parse::<bool>().unwrap()

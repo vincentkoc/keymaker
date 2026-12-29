@@ -17,15 +17,18 @@ Each profile lists the vaults, projects, mounts or files it can use. Giving the 
 
 ## Opt-in API key cache
 
-Keymaker can cache `EXAMPLE_API_KEY` and `ANOTHER_EXAMPLE_API_KEY` from a locally
-enrolled 1Password profile. Register both keys under `[profiles.personal.keys]`
-with their pinned `op://` references. Set the profile's `binary` to the absolute
-path of its trusted 1Password CLI. Add this table after the registered keys:
+Keymaker can cache explicitly selected API keys from a locally enrolled
+1Password profile. Register names ending in `_API_KEY` with pinned `op://`
+references. Set the profile's `binary` to the absolute path of its trusted
+1Password CLI. Example:
 
 ```toml
+[profiles.personal.keys]
+EXAMPLE_API_KEY = "op://abcdefghijklmnopqrstuvwxyz/example/credential"
+
 [profiles.personal.cache]
 store = "os"
-keys = ["EXAMPLE_API_KEY", "ANOTHER_EXAMPLE_API_KEY"]
+keys = ["EXAMPLE_API_KEY"]
 refresh_after = "12h"
 max_age = "24h"
 ```

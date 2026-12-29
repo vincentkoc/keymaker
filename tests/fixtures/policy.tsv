@@ -21,3 +21,8 @@ cache-store	linux	systemd	true
 cache-store	linux	keychain	false
 cache-store	windows	os	false
 cache-store	windows	systemd	false
+cache-key	EXAMPLE_API_KEY	true	true
+cache-key	EXAMPLE_API_KEY	false	false
+cache-key	OTHER_API_KEY	true	true
+cache-key	SSH_KEY	true	false
+cache-key	EXAMPLE_API_KEY_BACKUP	true	false

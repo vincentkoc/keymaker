@@ -234,7 +234,19 @@ theorem weak_ciphers_rejected :
     allowCipher .arcfour = false := by
   exact ⟨rfl, rfl, rfl⟩
 
-/-! ## API cache delivery policy -/
+/-! ## API cache admission and delivery policy -/
+
+def cacheKeySupported (name : String) (registered : Bool) : Bool :=
+  registered && name.endsWith "_API_KEY"
+
+theorem unregistered_key_cannot_be_cached (name : String) :
+    cacheKeySupported name false = false := by
+  simp [cacheKeySupported]
+
+theorem cache_key_requires_api_suffix (name : String)
+    (unsupported : name.endsWith "_API_KEY" = false) :
+    cacheKeySupported name true = false := by
+  simp [cacheKeySupported, unsupported]
 
 def mayServeCachedKey (bindingMatches : Bool) (age refresh max : Nat) (rateLimited : Bool) : Bool :=
   bindingMatches && decide (age < max) && (decide (age < refresh) || rateLimited)

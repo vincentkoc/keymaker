@@ -25,6 +25,9 @@ def main (args : List String) : IO Unit := do
         | ["env", names, key, value, expectation] =>
           (expectation == "keep" || expectation == "drop") &&
             (allowEnvPair (names.splitOn ",") key value == (expectation == "keep"))
+        | ["cache-key", name, registered, expected] =>
+          ([registered, expected].all (fun flag => flag == "true" || flag == "false")) &&
+            (cacheKeySupported name (registered == "true") == (expected == "true"))
         | ["cache-store", platform, store, expected] =>
           ((expected == "true") || (expected == "false")) &&
             (cacheStoreSupported platform store == (expected == "true"))

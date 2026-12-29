@@ -75,6 +75,11 @@ pub fn may_serve(
     binding_matches && age < max && (age < refresh || rate_limited)
 }
 
+/// Cache selection requires a registered API key name.
+pub fn key_supported(name: &str, registered: bool) -> bool {
+    registered && name.ends_with("_API_KEY")
+}
+
 /// Store selection is part of the shared cache policy.
 pub fn store_supported(platform: &str, store: &str) -> bool {
     matches!(
