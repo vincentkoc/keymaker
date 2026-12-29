@@ -1,4 +1,4 @@
-# Unreleased
+# Keymaker 0.3.1
 
 macOS Keychain profiles can opt into native noninteractive token retrieval with
 `keychain_noninteractive = true`. The installed Keymaker binary needs access

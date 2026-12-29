@@ -191,6 +191,7 @@ mod native_keychain {
 
     const NOT_FOUND: i32 = -25300;
     const INTERACTION_REQUIRED: i32 = -25308;
+    const AUTHENTICATION_FAILED: i32 = -25293;
     const UNLOCKED: u32 = 1; // kSecUnlockStateStatus
 
     #[link(name = "Security", kind = "framework")]
@@ -272,12 +273,27 @@ mod native_keychain {
         let reason = match status {
             NOT_FOUND => "item not found",
             INTERACTION_REQUIRED => "access requires interaction",
-            -25293 => "authentication failed",
+            AUTHENTICATION_FAILED => "authentication failed",
             _ => "lookup failed",
         };
         KeymakerError::Refusal(format!(
             "noninteractive Keychain {reason} (OSStatus {status}) for profile '{account}'"
         ))
+    }
+
+    fn locked_refusal(account: &str, read_status: Option<i32>) -> KeymakerError {
+        let status = read_status
+            .map(|status| format!(" (OSStatus {status})"))
+            .unwrap_or_default();
+        KeymakerError::Refusal(format!(
+            "noninteractive Keychain is locked{status} for profile '{account}'"
+        ))
+    }
+
+    fn keychain_state(keychain: &SecKeychain) -> (i32, bool) {
+        let mut flags = 0;
+        let status = unsafe { SecKeychainGetStatus(keychain.as_concrete_TypeRef(), &mut flags) };
+        (status, flags & UNLOCKED != 0)
     }
 
     pub(super) fn load(
@@ -301,7 +317,8 @@ mod native_keychain {
         })?;
         // Find the exact item's store without requesting its secret bytes.
         let query = query(service, account, keychains, QueryOutput::Item);
-        let item = copy_matching(&query, account)?
+        let item = copy_matching(&query)
+            .map_err(|status| refusal(status, account))?
             .and_then(|item| item.downcast_into::<SecKeychainItem>())
             .ok_or_else(|| KeymakerError::Refusal("Keychain returned an unexpected item".into()))?;
         let mut keychain = null_mut();
@@ -314,30 +331,23 @@ mod native_keychain {
         }
         let keychain =
             keychain.ok_or_else(|| KeymakerError::Refusal("Keychain returned no store".into()))?;
-        let mut flags = 0;
-        let status = unsafe { SecKeychainGetStatus(keychain.as_concrete_TypeRef(), &mut flags) };
-        if !keychain_ready_for_read(status, flags & UNLOCKED != 0) {
-            return Err(refusal(
-                if status == 0 {
-                    INTERACTION_REQUIRED
-                } else {
-                    status
-                },
-                account,
-            ));
+        let (status, unlocked) = keychain_state(&keychain);
+        if !keychain_ready_for_read(status, unlocked) {
+            return Err(if status == 0 {
+                locked_refusal(account, None)
+            } else {
+                refusal(status, account)
+            });
         }
         Ok(keychain)
     }
 
-    fn copy_matching(
-        query: &CFDictionary<CFString, CFType>,
-        account: &str,
-    ) -> Result<Option<CFType>, KeymakerError> {
+    fn copy_matching(query: &CFDictionary<CFString, CFType>) -> Result<Option<CFType>, i32> {
         let mut result: CFTypeRef = null();
         let status = unsafe { SecItemCopyMatching(query.as_concrete_TypeRef(), &mut result) };
         let item = (!result.is_null()).then(|| unsafe { CFType::wrap_under_create_rule(result) });
         if !keychain_status_allows_data(status) {
-            return Err(refusal(status, account));
+            return Err(status);
         }
         Ok(item)
     }
@@ -353,7 +363,17 @@ mod native_keychain {
             Some(std::slice::from_ref(keychain)),
             QueryOutput::Data,
         );
-        let data = copy_matching(&query, account)?
+        let data = copy_matching(&query)
+            .map_err(|status| {
+                // A store lock racing this read can report an authentication failure.
+                if matches!(status, AUTHENTICATION_FAILED | INTERACTION_REQUIRED)
+                    && keychain_state(keychain) == (0, false)
+                {
+                    locked_refusal(account, Some(status))
+                } else {
+                    refusal(status, account)
+                }
+            })?
             .and_then(|item| item.downcast_into::<CFData>())
             .ok_or_else(|| KeymakerError::Refusal("Keychain returned an unexpected item".into()))?;
         let token = std::str::from_utf8(data.bytes())
@@ -521,10 +541,17 @@ mod native_keychain {
             let directory = TempDir::new().unwrap();
             let fixture = FixtureKeychain(directory.path().join("profile.keychain-db"));
             setup_fixture(&fixture.0);
+            let alternate_directory = TempDir::new().unwrap();
+            let alternate = FixtureKeychain(alternate_directory.path().join("profile.keychain-db"));
+            setup_fixture(&alternate.0);
             // The reader must disable interaction before opening the file-based Keychain.
             phase("disable interaction before opening", disable_interaction).unwrap();
             let keychain = phase("open keychain for reading", || {
                 SecKeychain::open(&fixture.0)
+            })
+            .unwrap();
+            let alternate_keychain = phase("open second keychain for reading", || {
+                SecKeychain::open(&alternate.0)
             })
             .unwrap();
             let service = FIXTURE_SERVICE;
@@ -575,15 +602,22 @@ mod native_keychain {
                 read_selected(service, account, &selected)
             })
             .unwrap_err();
-            assert!(error.to_string().contains("OSStatus -25308"), "{error}");
+            assert!(error.to_string().contains("Keychain is locked"), "{error}");
+            assert_eq!(keychain_state(&selected), (0, false));
             assert!(started.elapsed() < std::time::Duration::from_secs(5));
             let started = Instant::now();
-            let error = phase("refuse already locked store", || {
-                load(service, account, search)
+            let search_order = [keychain, alternate_keychain];
+            let error = phase("refuse locked first store without using the second", || {
+                load(service, account, Some(&search_order))
             })
             .unwrap_err();
-            assert!(error.to_string().contains("OSStatus -25308"), "{error}");
+            assert!(error.to_string().contains("Keychain is locked"), "{error}");
             assert!(started.elapsed() < std::time::Duration::from_secs(5));
+            let second = phase("read second store when explicitly selected", || {
+                load(service, account, Some(&search_order[1..]))
+            })
+            .unwrap();
+            assert_eq!(second.as_str(), "synthetic-token");
         }
     }
 }

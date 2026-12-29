@@ -27,10 +27,10 @@ Linux packages are tested on Ubuntu 22.04 and Rocky Linux 9. After downloading a
 
 ```sh
 # Ubuntu 22.04 x86-64; use arm64 instead of amd64 on ARM64.
-sudo dpkg -i ./keymaker_0.3.0_amd64.deb
+sudo dpkg -i ./keymaker_0.3.1_amd64.deb
 
 # Rocky Linux 9 x86-64; use aarch64 instead of x86_64 on ARM64.
-sudo rpm -i ./keymaker-0.3.0-1.x86_64.rpm
+sudo rpm -i ./keymaker-0.3.1-1.x86_64.rpm
 ```
 
 </details>
