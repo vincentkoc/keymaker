@@ -31,6 +31,11 @@ fn lean_and_rust_share_policy_cases() {
                 };
                 keymaker::policy::allow_ssh_identity(matched) == expected.parse::<bool>().unwrap()
             }
+            ["ssh-auth", available, vault, runtime, expected] => {
+                let flag = |value: &str| value.parse::<bool>().unwrap();
+                keymaker::policy::allow_ssh_auth_route(flag(available), flag(vault), flag(runtime))
+                    == flag(expected)
+            }
             ["cache-store", platform, store, expected] => {
                 keymaker::cache::store_supported(platform, store)
                     == expected.parse::<bool>().unwrap()

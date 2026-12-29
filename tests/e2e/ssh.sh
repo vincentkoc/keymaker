@@ -5,7 +5,12 @@ umask 077
 keymaker=${1:-target/debug/keymaker}
 work=$(mktemp -d "$HOME/keymaker-ssh.XXXXXXXX")
 server=
+desktop_agent=
 cleanup() {
+  if [[ -n "$desktop_agent" ]]; then
+    kill "$desktop_agent" 2>/dev/null || true
+    wait "$desktop_agent" 2>/dev/null || true
+  fi
   if [[ -n "$server" ]]; then
     kill "$server" 2>/dev/null || true
     wait "$server" 2>/dev/null || true
@@ -47,6 +52,15 @@ for ((i=0; i<50; i++)); do
   sleep 0.1
 done
 
+ssh-agent -D -a "$work/desktop.sock" > "$work/desktop.log" 2>&1 &
+desktop_agent=$!
+for ((i=0; i<50; i++)); do
+  [[ -S "$work/desktop.sock" ]] && break
+  sleep 0.1
+done
+test -S "$work/desktop.sock"
+SSH_AUTH_SOCK="$work/desktop.sock" ssh-add "$work/identity"
+
 # Credential fixture supplies a synthetic key. SSH and its agent are real OpenSSH.
 cat > "$work/provider" <<'SH'
 #!/usr/bin/env bash
@@ -80,6 +94,28 @@ port = $port
 ttl_seconds = 2
 known_hosts = "$work/known_hosts"
 
+[ssh_targets.fixture.auth.automation]
+kind = "vault"
+profile = "fixture"
+key_ref = "op://$vault/fixture/private"
+public_key = "$(cat "$work/identity.pub")"
+
+[ssh_targets.fixture.auth.desktop]
+kind = "ssh-agent"
+socket = "$work/desktop.sock"
+public_key = "$(cat "$work/identity.pub")"
+
+[ssh_targets.desktop-only]
+host = "127.0.0.1"
+user = "$(id -un)"
+port = $port
+known_hosts = "$work/known_hosts"
+
+[ssh_targets.desktop-only.auth.desktop]
+kind = "ssh-agent"
+socket = "$work/desktop.sock"
+public_key = "$(cat "$work/identity.pub")"
+
 [ssh_targets.wrong-identity]
 profile = "fixture"
 key_ref = "op://$vault/fixture/private"
@@ -101,6 +137,31 @@ TOML
 result=$("$keymaker" ssh fixture --runtime-token -- printf fixture-ssh-ok)
 test "$result" = fixture-ssh-ok
 test "$(cat "$work/reads")" = private
+
+result=$(SSH_AUTH_SOCK=/invalid/ambient.sock "$keymaker" ssh fixture --auth desktop -- printf desktop-ok)
+test "$result" = desktop-ok
+result=$("$keymaker" ssh desktop-only --auth desktop -- printf desktop-only-ok)
+test "$result" = desktop-only-ok
+test "$(cat "$work/reads")" = private
+kill -0 "$desktop_agent"
+SSH_AUTH_SOCK="$work/desktop.sock" ssh-add -L >/dev/null
+
+if "$keymaker" ssh fixture --auth desktop --runtime-token -- true 2>"$work/desktop-runtime"; then
+  echo "SSH accepted a runtime token for a borrowed agent" >&2
+  exit 1
+fi
+grep -q "does not accept runtime tokens" "$work/desktop-runtime"
+if "$keymaker" ssh fixture --auth unavailable --runtime-token -- true 2>"$work/unavailable-auth"; then
+  echo "SSH fell back after an unavailable named route" >&2
+  exit 1
+fi
+grep -q "selected SSH auth route is unavailable" "$work/unavailable-auth"
+test "$(cat "$work/reads")" = private
+
+result=$("$keymaker" ssh fixture --auth automation --runtime-token -- printf automation-ok)
+test "$result" = automation-ok
+test "$(wc -l < "$work/reads" | tr -d ' ')" = 2
+
 if "$keymaker" ssh wrong-identity --runtime-token -- true 2>"$work/identity-refusal"; then
   echo "SSH accepted a mismatched public identity" >&2
   exit 1

@@ -142,9 +142,10 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
         } => run_with_ephemeral_agent(&root, &cfg, &target, runtime_token, &cmd),
         Commands::Ssh {
             target,
+            auth,
             runtime_token,
             cmd,
-        } => run_hardened_ssh(&root, &cfg, &target, runtime_token, &cmd),
+        } => run_hardened_ssh(&root, &cfg, &target, auth.as_deref(), runtime_token, &cmd),
         Commands::SshTarget { target } => {
             let out = query_ssh_target(&cfg, &target);
             println!("{}", serde_json::to_string_pretty(&out).unwrap());

@@ -3,6 +3,9 @@
 SSH targets can pin an OpenSSH public key in local configuration. Keymaker
 checks the loaded identity against the pin before launching the connection.
 
+Named SSH auth routes allow the same registered target to use an existing local
+agent or an enrolled vault profile. Each route pins its public identity.
+
 # Keymaker 0.2.1
 
 This release adds opt-in caching for registered `_API_KEY` credentials from

@@ -112,6 +112,19 @@ Set an SSH target's `public_key` to its expected OpenSSH public key to verify
 the loaded identity without a vault lookup for the public key. Use one pin
 source per target. The existing `public_key_ref` field selects a vault lookup.
 
+A target can also define named auth routes. Set an explicit `known_hosts`
+file on the target and a `public_key` pin on each route. An `ssh-agent` route
+takes an absolute `socket` path and uses the existing agent. A `vault` route
+takes a `profile` and a `key_ref` and starts a temporary agent.
+
+```sh
+keymaker ssh builder --auth desktop
+keymaker ssh builder --auth automation -- uname -a
+```
+
+Here `desktop` and `automation` are names from `[ssh_targets.builder.auth]`.
+Keymaker selects the requested route and reports an error if it is unavailable.
+
 ## Backends
 
 | Backend | Reference | Offline |

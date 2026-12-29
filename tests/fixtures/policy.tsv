@@ -33,3 +33,8 @@ ssh-pin-sources	false	false	true
 ssh-pin-match	same	true
 ssh-pin-match	different	false
 ssh-pin-match	none	true
+ssh-auth	false	true	false	false
+ssh-auth	true	false	true	false
+ssh-auth	true	false	false	true
+ssh-auth	true	true	true	true
+ssh-auth	true	true	false	true

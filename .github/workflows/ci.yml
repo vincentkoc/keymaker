@@ -61,7 +61,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Check the API cache state model
+      - name: Check the API cache and SSH agent state models
         working-directory: proofs/tla
         run: |
           jar="$RUNNER_TEMP/tla2tools.jar"
@@ -70,6 +70,7 @@ jobs:
             --output "$jar"
           printf '%s  %s\n' 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88 "$jar" | sha256sum --check
           java -XX:+UseParallelGC -Xmx256m -jar "$jar" -metadir "$RUNNER_TEMP/tlc-cache" -config ApiCache.cfg ApiCache.tla
+          java -XX:+UseParallelGC -Xmx256m -jar "$jar" -metadir "$RUNNER_TEMP/tlc-ssh" -config SshAgentLifecycle.cfg SshAgentLifecycle.tla
 
   linux-cache:
     runs-on: ubuntu-26.04
