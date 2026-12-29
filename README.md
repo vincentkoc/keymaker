@@ -51,8 +51,7 @@ noninteractively accessible Keychain. Set an absolute `keychain_path` in its
 cache table and validate the actual service identity before relying on logout
 or reboot behavior.
 
-On Linux, `store = "os"` uses the same settings with systemd user-scoped,
-host-backed encrypted credentials. The OS must provide `/usr/bin/systemd-creds`
+On Linux, `store = "os"` uses the same settings with systemd user-scoped encrypted credentials. The OS must provide `/usr/bin/systemd-creds`
 and its user credential service. Use `store = "systemd"` to require that
 backend explicitly. The cache directory contains ciphertext only.
 An unavailable or denied OS store refuses the opted-in request.

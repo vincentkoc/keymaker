@@ -579,9 +579,6 @@ mod platform {
             let mut cmd = Command::new("/usr/bin/systemd-creds");
             cmd.env_clear()
                 .args(["--no-ask-password", "--user", "--name", &self.name]);
-            if encrypt {
-                cmd.arg("--with-key=host");
-            }
             cmd.args([if encrypt { "encrypt" } else { "decrypt" }, "-", "-"]);
             process::capture(
                 &mut cmd,
