@@ -17,6 +17,20 @@ fn lean_and_rust_share_policy_cases() {
                 keymaker::cache::key_supported(name, registered.parse::<bool>().unwrap())
                     == expected.parse::<bool>().unwrap()
             }
+            ["ssh-pin-sources", local, reference, expected] => {
+                let flag = |value: &str| value.parse::<bool>().unwrap();
+                keymaker::policy::allow_ssh_pin_sources(flag(local), flag(reference))
+                    == flag(expected)
+            }
+            ["ssh-pin-match", pin, expected] => {
+                let matched = match *pin {
+                    "same" => Some(true),
+                    "different" => Some(false),
+                    "none" => None,
+                    _ => panic!("unknown SSH pin comparison '{pin}'"),
+                };
+                keymaker::policy::allow_ssh_identity(matched) == expected.parse::<bool>().unwrap()
+            }
             ["cache-store", platform, store, expected] => {
                 keymaker::cache::store_supported(platform, store)
                     == expected.parse::<bool>().unwrap()

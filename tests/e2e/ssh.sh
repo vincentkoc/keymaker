@@ -15,7 +15,7 @@ cleanup() {
 trap cleanup EXIT
 
 for key in identity host other-host; do
-  ssh-keygen -q -t ed25519 -N '' -f "$work/$key"
+  ssh-keygen -q -t ed25519 -C fixture -N '' -f "$work/$key"
 done
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 printf '[127.0.0.1]:%s %s\n' "$port" "$(cat "$work/host.pub")" > "$work/known_hosts"
@@ -52,6 +52,7 @@ cat > "$work/provider" <<'SH'
 #!/usr/bin/env bash
 set -eu
 test "$OP_SERVICE_ACCOUNT_TOKEN" = fixture-token
+printf '%s\n' "${3##*/}" >> "${0%/*}/reads"
 case "$3" in
   */private) cat "${0%/*}/identity" ;;
   */public) cat "${0%/*}/identity.pub" ;;
@@ -72,11 +73,20 @@ binary = "$work/provider"
 [ssh_targets.fixture]
 profile = "fixture"
 key_ref = "op://$vault/fixture/private"
-public_key_ref = "op://$vault/fixture/public"
+public_key = "$(cat "$work/identity.pub")"
 host = "127.0.0.1"
 user = "$(id -un)"
 port = $port
 ttl_seconds = 2
+known_hosts = "$work/known_hosts"
+
+[ssh_targets.wrong-identity]
+profile = "fixture"
+key_ref = "op://$vault/fixture/private"
+public_key = "$(cat "$work/other-host.pub")"
+host = "127.0.0.1"
+user = "$(id -un)"
+port = $port
 known_hosts = "$work/known_hosts"
 
 [ssh_targets.wrong-host]
@@ -90,6 +100,12 @@ TOML
 
 result=$("$keymaker" ssh fixture --runtime-token -- printf fixture-ssh-ok)
 test "$result" = fixture-ssh-ok
+test "$(cat "$work/reads")" = private
+if "$keymaker" ssh wrong-identity --runtime-token -- true 2>"$work/identity-refusal"; then
+  echo "SSH accepted a mismatched public identity" >&2
+  exit 1
+fi
+grep -q "loaded SSH identity does not match the configured public key" "$work/identity-refusal"
 if "$keymaker" ssh wrong-host --runtime-token -- true 2>"$work/host-refusal"; then
   echo "SSH accepted an unrecognized host key" >&2
   exit 1
@@ -107,3 +123,20 @@ socket=$("$keymaker" ssh-agent fixture --runtime-token -- sh -ec '
 ')
 test -n "$socket"
 test ! -e "$socket"
+
+cat >> "$KEYMAKER_CONFIG_DIR/profiles.toml" <<TOML
+
+[ssh_targets.conflicting-pin]
+profile = "fixture"
+key_ref = "op://$vault/fixture/private"
+public_key = "$(cat "$work/identity.pub")"
+public_key_ref = "op://$vault/fixture/public"
+host = "127.0.0.1"
+TOML
+read_count=$(wc -l < "$work/reads")
+if "$keymaker" ssh conflicting-pin --runtime-token -- true 2>"$work/pin-conflict"; then
+  echo "SSH accepted conflicting public key sources" >&2
+  exit 1
+fi
+grep -q "may configure only one public key source" "$work/pin-conflict"
+test "$(wc -l < "$work/reads")" = "$read_count"

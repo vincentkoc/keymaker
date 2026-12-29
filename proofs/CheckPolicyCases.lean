@@ -28,6 +28,15 @@ def main (args : List String) : IO Unit := do
         | ["cache-key", name, registered, expected] =>
           ([registered, expected].all (fun flag => flag == "true" || flag == "false")) &&
             (cacheKeySupported name (registered == "true") == (expected == "true"))
+        | ["ssh-pin-sources", localPin, referencePin, expected] =>
+          ([localPin, referencePin, expected].all (fun flag => flag == "true" || flag == "false")) &&
+            (allowSshPinSources (localPin == "true") (referencePin == "true") ==
+              (expected == "true"))
+        | ["ssh-pin-match", pin, expected] =>
+          (expected == "true" || expected == "false") &&
+            (["none", "same", "different"].contains pin) &&
+            (allowSshIdentity (if pin == "none" then none else some (pin == "same")) ==
+              (expected == "true"))
         | ["cache-store", platform, store, expected] =>
           ((expected == "true") || (expected == "false")) &&
             (cacheStoreSupported platform store == (expected == "true"))

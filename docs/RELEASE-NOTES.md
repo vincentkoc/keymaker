@@ -1,3 +1,10 @@
+## Unreleased
+
+SSH targets can pin an OpenSSH public key in local configuration. Keymaker
+checks the loaded identity against the pin before launching the connection.
+Temporary SSH agents also work when a deeply nested temporary directory
+would exceed the operating system's socket path limit.
+
 # Keymaker 0.2.1
 
 This release adds opt-in caching for registered `_API_KEY` credentials from
