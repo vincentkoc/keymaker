@@ -60,6 +60,10 @@ fn age(entry: &Entry, now: u64) -> Option<u64> {
     now.checked_sub(entry.fetched_at)
 }
 
+fn cooldown_active(entry: &Entry, now: u64) -> bool {
+    entry.retry_at > now && entry.retry_at - now <= RETRY_DELAY
+}
+
 /// Policy shared with the Lean model and fixture cases.
 pub fn may_serve(
     binding_matches: bool,
@@ -81,19 +85,31 @@ fn resolve_entry(
     fetch: impl FnOnce() -> Result<Zeroizing<String>, KeymakerError>,
 ) -> Result<Zeroizing<String>, KeymakerError> {
     let mut entry = store.read()?;
-    if entry.as_ref().is_some_and(|entry| {
-        entry.binding != expected
-            || (!entry.value.is_empty() && age(entry, now).is_none_or(|age| age >= max))
-    }) {
+    if entry
+        .as_ref()
+        .is_some_and(|entry| entry.binding != expected)
+    {
         store.clear()?;
         entry = None;
+    }
+    if let Some(record) = entry.as_mut() {
+        if !record.value.is_empty() && age(record, now).is_none_or(|age| age >= max) {
+            if cooldown_active(record, now) {
+                record.value.zeroize();
+                record.fetched_at = 0;
+                store.write(record)?;
+                return Err(KeymakerError::RateLimited);
+            }
+            store.clear()?;
+            entry = None;
+        }
     }
 
     if let Some(entry) = &entry {
         if age(entry, now).is_some_and(|age| may_serve(true, age, refresh, max, false)) {
             return Ok(Zeroizing::new(entry.value.clone()));
         }
-        if entry.retry_at > now && entry.retry_at - now <= RETRY_DELAY {
+        if cooldown_active(entry, now) {
             return if entry.value.is_empty() {
                 Err(KeymakerError::RateLimited)
             } else {
@@ -430,6 +446,44 @@ mod tests {
             Err(KeymakerError::RateLimited)
         ));
         assert!(storage.read().unwrap().unwrap().value.is_empty());
+    }
+
+    #[test]
+    fn hard_expiry_preserves_cooldown_without_preserving_the_key() {
+        let storage = Fixture(RefCell::new(None));
+        resolve_entry(
+            &storage,
+            "one".into(),
+            100,
+            200,
+            100,
+            || Ok(100),
+            || Ok(Zeroizing::new("synthetic".into())),
+        )
+        .unwrap();
+        resolve_entry(
+            &storage,
+            "one".into(),
+            100,
+            200,
+            299,
+            || Ok(299),
+            || Err(KeymakerError::RateLimited),
+        )
+        .unwrap();
+        let expired = resolve_entry(
+            &storage,
+            "one".into(),
+            100,
+            200,
+            300,
+            || Ok(300),
+            || panic!("the existing cooldown must suppress another fetch"),
+        );
+        assert!(matches!(expired, Err(KeymakerError::RateLimited)));
+        let tombstone = storage.read().unwrap().unwrap();
+        assert!(tombstone.value.is_empty());
+        assert_eq!(tombstone.retry_at, 359);
     }
 
     #[test]
