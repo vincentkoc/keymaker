@@ -765,7 +765,12 @@ fn native_os_cache_coalesces_processes_and_clear_forces_a_fetch() {
     if std::env::var_os("KEYMAKER_TEST_OS_CACHE").is_none() {
         return;
     }
-    let tmp = TempDir::new().unwrap();
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
     #[cfg(target_os = "linux")]
     let store_config = "store = \"systemd\"";
     #[cfg(target_os = "macos")]
@@ -809,8 +814,13 @@ max_age = "24h"
     ];
     let mut first = command(&args).spawn().unwrap();
     let mut second = command(&args).spawn().unwrap();
-    assert!(first.wait().unwrap().success());
-    assert!(second.wait().unwrap().success());
+    let first = first.wait().unwrap();
+    let second = second.wait().unwrap();
+    assert!(first.success(), "first cache consumer exited with {first}");
+    assert!(
+        second.success(),
+        "second cache consumer exited with {second}"
+    );
     assert_eq!(fs::read_to_string(&count).unwrap(), "read\n");
     #[cfg(target_os = "linux")]
     {
