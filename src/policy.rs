@@ -23,6 +23,14 @@ pub enum TokenSource {
     ExplicitRuntimeEnv,
 }
 
+pub fn allow_noninteractive_keychain(token_store: &str, noninteractive: bool) -> bool {
+    !noninteractive || token_store == "keychain"
+}
+
+pub fn keychain_status_allows_data(status: i32) -> bool {
+    status == 0
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MutationOutcome {
     Confirmed,

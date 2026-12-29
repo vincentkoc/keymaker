@@ -17,6 +17,15 @@ fn lean_and_rust_share_policy_cases() {
                 keymaker::cache::key_supported(name, registered.parse::<bool>().unwrap())
                     == expected.parse::<bool>().unwrap()
             }
+            ["keychain-mode", store, requested, expected] => {
+                let flag = |value: &str| value.parse::<bool>().unwrap();
+                keymaker::policy::allow_noninteractive_keychain(store, flag(requested))
+                    == flag(expected)
+            }
+            ["keychain-status", status, expected] => {
+                keymaker::policy::keychain_status_allows_data(status.parse().unwrap())
+                    == expected.parse::<bool>().unwrap()
+            }
             ["ssh-pin-sources", local, reference, expected] => {
                 let flag = |value: &str| value.parse::<bool>().unwrap();
                 keymaker::policy::allow_ssh_pin_sources(flag(local), flag(reference))

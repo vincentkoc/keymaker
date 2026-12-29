@@ -1,4 +1,4 @@
-//! Profile token storage backends: file (atomic), macOS Keychain (-25308 fail-fast), and explicit runtime-env.
+//! Profile token storage: atomic files, macOS Keychain, and explicit runtime environment.
 
 use crate::config::ProfileConfig;
 use crate::error::KeymakerError;
@@ -39,10 +39,14 @@ pub fn load_profile_token(
 
     let loaded = match profile.token_store.as_str() {
         "file" => load_file_token(root, profile_name)?,
-        "keychain" => load_macos_keychain_token(
-            profile.keychain_service.as_deref().unwrap_or("keymaker"),
-            profile_name,
-        )?,
+        "keychain" => {
+            let service = profile.keychain_service.as_deref().unwrap_or("keymaker");
+            if profile.keychain_noninteractive {
+                load_noninteractive_macos_keychain_token(service, profile_name)?
+            } else {
+                load_macos_keychain_token(service, profile_name)?
+            }
+        }
         "none" => return Ok(Zeroizing::new(String::new())),
         other => {
             return Err(KeymakerError::Refusal(format!(
@@ -86,17 +90,35 @@ fn load_file_token(root: &Path, profile_name: &str) -> Result<Zeroizing<String>,
 }
 
 pub fn has_macos_keychain_token(service: &str, profile_name: &str) -> bool {
-    if !cfg!(target_os = "macos") {
-        return false;
-    }
-    Command::new("/usr/bin/security")
-        .env_clear()
-        .args(["find-generic-password", "-s", service, "-a", profile_name])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    macos_keychain_token_presence(service, profile_name).unwrap_or(false)
+}
+
+#[cfg(target_os = "macos")]
+pub fn macos_keychain_token_presence(service: &str, profile_name: &str) -> Result<bool, i32> {
+    native_keychain::present(service, profile_name, None)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn macos_keychain_token_presence(_: &str, _: &str) -> Result<bool, i32> {
+    Ok(false)
+}
+
+#[cfg(target_os = "macos")]
+fn load_noninteractive_macos_keychain_token(
+    service: &str,
+    profile_name: &str,
+) -> Result<Zeroizing<String>, KeymakerError> {
+    native_keychain::load(service, profile_name, None)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn load_noninteractive_macos_keychain_token(
+    _: &str,
+    _: &str,
+) -> Result<Zeroizing<String>, KeymakerError> {
+    Err(KeymakerError::Refusal(
+        "keychain token_store is only available on macOS".into(),
+    ))
 }
 
 fn load_macos_keychain_token(
@@ -143,6 +165,226 @@ fn load_macos_keychain_token(
     Err(KeymakerError::Refusal(format!(
         "Keychain lookup failed for profile '{profile_name}'"
     )))
+}
+
+#[cfg(target_os = "macos")]
+mod native_keychain {
+    use super::KeymakerError;
+    use crate::policy::keychain_status_allows_data;
+    use core_foundation::array::CFArray;
+    use core_foundation::base::{CFType, CFTypeRef, TCFType};
+    use core_foundation::boolean::CFBoolean;
+    use core_foundation::data::CFData;
+    use core_foundation::dictionary::CFDictionary;
+    use core_foundation::string::{CFString, CFStringRef};
+    use security_framework::os::macos::keychain::SecKeychain;
+    use security_framework_sys::item::{
+        kSecAttrAccount, kSecAttrService, kSecClass, kSecClassGenericPassword, kSecMatchSearchList,
+        kSecReturnData, kSecUseAuthenticationUI,
+    };
+    use security_framework_sys::keychain::SecKeychainSetUserInteractionAllowed;
+    use security_framework_sys::keychain_item::SecItemCopyMatching;
+    use std::ptr::{null, null_mut};
+    use zeroize::Zeroizing;
+
+    const NOT_FOUND: i32 = -25300;
+
+    #[link(name = "Security", kind = "framework")]
+    extern "C" {
+        static kSecUseAuthenticationUIFail: CFStringRef;
+    }
+
+    fn disable_interaction() -> Result<(), i32> {
+        // Keep interaction disabled for the process, like the Keychain API cache.
+        let status = unsafe { SecKeychainSetUserInteractionAllowed(0) };
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(status)
+        }
+    }
+
+    fn query(
+        service: &str,
+        account: &str,
+        keychains: Option<&[SecKeychain]>,
+        return_data: bool,
+    ) -> CFDictionary<CFString, CFType> {
+        // The framework owns these exported constants. The dictionary retains its pairs.
+        unsafe {
+            let key = |constant| CFString::wrap_under_get_rule(constant);
+            let mut pairs = vec![
+                (key(kSecClass), key(kSecClassGenericPassword).into_CFType()),
+                (key(kSecAttrService), CFString::new(service).into_CFType()),
+                (key(kSecAttrAccount), CFString::new(account).into_CFType()),
+                (
+                    key(kSecUseAuthenticationUI),
+                    key(kSecUseAuthenticationUIFail).into_CFType(),
+                ),
+            ];
+            if let Some(keychains) = keychains {
+                pairs.push((
+                    key(kSecMatchSearchList),
+                    CFArray::from_CFTypes(keychains).into_CFType(),
+                ));
+            }
+            if return_data {
+                pairs.push((key(kSecReturnData), CFBoolean::true_value().into_CFType()));
+            }
+            CFDictionary::from_CFType_pairs(&pairs)
+        }
+    }
+
+    pub(super) fn present(
+        service: &str,
+        account: &str,
+        keychains: Option<&[SecKeychain]>,
+    ) -> Result<bool, i32> {
+        disable_interaction()?;
+        let query = query(service, account, keychains, false);
+        let status = unsafe { SecItemCopyMatching(query.as_concrete_TypeRef(), null_mut()) };
+        match status {
+            0 => Ok(true),
+            NOT_FOUND => Ok(false),
+            other => Err(other),
+        }
+    }
+
+    fn refusal(status: i32, account: &str) -> KeymakerError {
+        let reason = match status {
+            NOT_FOUND => "item not found",
+            -25308 => "access requires interaction",
+            -25293 => "authentication failed",
+            _ => "lookup failed",
+        };
+        KeymakerError::Refusal(format!(
+            "noninteractive Keychain {reason} (OSStatus {status}) for profile '{account}'"
+        ))
+    }
+
+    pub(super) fn load(
+        service: &str,
+        account: &str,
+        keychains: Option<&[SecKeychain]>,
+    ) -> Result<Zeroizing<String>, KeymakerError> {
+        disable_interaction().map_err(|status| {
+            KeymakerError::Refusal(format!(
+                "could not disable Keychain interaction (OSStatus {status})"
+            ))
+        })?;
+        let query = query(service, account, keychains, true);
+        let mut result: CFTypeRef = null();
+        let status = unsafe { SecItemCopyMatching(query.as_concrete_TypeRef(), &mut result) };
+        let item = (!result.is_null()).then(|| unsafe { CFType::wrap_under_create_rule(result) });
+        if !keychain_status_allows_data(status) {
+            return Err(refusal(status, account));
+        }
+        let data = item
+            .and_then(|item| item.downcast::<CFData>())
+            .ok_or_else(|| KeymakerError::Refusal("Keychain returned an unexpected item".into()))?;
+        let token = std::str::from_utf8(data.bytes())
+            .map_err(|_| KeymakerError::Refusal("Keychain token is not UTF-8".into()))?;
+        Ok(Zeroizing::new(token.trim().to_owned()))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use security_framework::os::macos::keychain::CreateOptions;
+        use std::path::PathBuf;
+        use std::process::{Command, Stdio};
+        use tempfile::TempDir;
+
+        struct FixtureKeychain(PathBuf);
+
+        impl Drop for FixtureKeychain {
+            fn drop(&mut self) {
+                let _ = Command::new("/usr/bin/security")
+                    .arg("delete-keychain")
+                    .arg(&self.0)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        }
+
+        #[test]
+        fn queries_pin_service_and_account_and_only_read_token_data_when_requested() {
+            let string_key = |constant| unsafe { CFString::wrap_under_get_rule(constant) };
+            let service = unsafe { string_key(kSecAttrService) };
+            let account = unsafe { string_key(kSecAttrAccount) };
+            let interaction = unsafe { string_key(kSecUseAuthenticationUI) };
+            let no_interaction = unsafe { string_key(kSecUseAuthenticationUIFail) };
+            let return_data = unsafe { string_key(kSecReturnData) };
+            for read_data in [false, true] {
+                let parameters = query("example-service", "example-account", None, read_data);
+                assert_eq!(
+                    parameters.find(&service).unwrap().downcast::<CFString>(),
+                    Some(CFString::new("example-service"))
+                );
+                assert_eq!(
+                    parameters.find(&account).unwrap().downcast::<CFString>(),
+                    Some(CFString::new("example-account"))
+                );
+                assert_eq!(
+                    parameters
+                        .find(&interaction)
+                        .unwrap()
+                        .downcast::<CFString>(),
+                    Some(no_interaction.clone())
+                );
+                assert_eq!(parameters.find(&return_data).is_some(), read_data);
+            }
+        }
+
+        #[test]
+        #[ignore = "requires an isolated macOS Keychain test session"]
+        fn native_profile_token_reads_only_the_selected_item_without_prompts() {
+            assert_eq!(
+                std::env::var("KEYMAKER_TEST_NATIVE_PROFILE_KEYCHAIN").as_deref(),
+                Ok("1"),
+                "run in an isolated macOS Keychain test session"
+            );
+            let directory = TempDir::new().unwrap();
+            let fixture = FixtureKeychain(directory.path().join("profile.keychain-db"));
+            let keychain = CreateOptions::new()
+                .password("synthetic keychain fixture password")
+                .create(&fixture.0)
+                .unwrap();
+            let service = "com.example.keymaker.profile-test";
+            let account = "example";
+            keychain
+                .add_generic_password(service, account, b"  synthetic-token\n")
+                .unwrap();
+            keychain
+                .add_generic_password(service, "invalid", b"\xff")
+                .unwrap();
+            keychain
+                .add_generic_password(service, "empty", b"")
+                .unwrap();
+
+            let search = Some(std::slice::from_ref(&keychain));
+            assert!(present(service, account, search).unwrap());
+            assert!(!present(service, "different", search).unwrap());
+            assert_eq!(
+                load(service, account, search).unwrap().as_str(),
+                "synthetic-token"
+            );
+            assert!(load(service, "empty", search).unwrap().is_empty());
+            assert!(load(service, "invalid", search).is_err());
+            let missing = load(service, "different", search).unwrap_err();
+            assert!(missing.to_string().contains("OSStatus -25300"));
+
+            let locked = Command::new("/usr/bin/security")
+                .arg("lock-keychain")
+                .arg(&fixture.0)
+                .status()
+                .unwrap();
+            assert!(locked.success());
+            let error = load(service, account, search).unwrap_err();
+            assert!(error.to_string().contains("OSStatus -25308"), "{error}");
+        }
+    }
 }
 
 #[cfg(test)]

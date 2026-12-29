@@ -1,3 +1,10 @@
+# Unreleased
+
+macOS Keychain profiles can opt into native noninteractive token retrieval with
+`keychain_noninteractive = true`. The installed Keymaker binary needs access
+to the existing Keychain item. Keymaker stops on denial without opening a
+prompt. Profile status checks request only item presence.
+
 # Keymaker 0.3.0
 
 SSH targets can pin an OpenSSH public key in local configuration. Keymaker

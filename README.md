@@ -155,6 +155,17 @@ Use `keymaker doctor` for diagnostics and `keymaker lookup --help` for metadata 
 
 See the [profile fields](src/config.rs) and the [backend specification](docs/BACKEND-SPEC.md) for configuration and implementation details.
 
+## Noninteractive macOS Keychain profiles
+
+Set `keychain_noninteractive = true` alongside `token_store = "keychain"` on a
+profile used by unattended jobs. Keymaker reads the item for that profile from
+the current user's Keychain search list with interaction disabled. Establish
+access for the installed Keymaker binary in the intended execution context
+before switching the profile. An unavailable or denied item stops the request.
+Existing profiles keep their current retrieval path unless they opt in.
+`keymaker status` checks item presence without reading the token. If the
+lookup fails, `token_presence_error` contains the Keychain OSStatus.
+
 ## Opt-in API key cache
 
 On macOS and compatible Linux systems, Keymaker can keep selected 1Password

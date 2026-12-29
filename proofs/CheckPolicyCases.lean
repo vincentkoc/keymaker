@@ -28,6 +28,14 @@ def main (args : List String) : IO Unit := do
         | ["cache-key", name, registered, expected] =>
           ([registered, expected].all (fun flag => flag == "true" || flag == "false")) &&
             (cacheKeySupported name (registered == "true") == (expected == "true"))
+        | ["keychain-mode", store, requested, expected] =>
+          ([requested, expected].all (fun flag => flag == "true" || flag == "false")) &&
+            (allowNoninteractiveKeychain store (requested == "true") == (expected == "true"))
+        | ["keychain-status", status, expected] =>
+          match status.toInt? with
+          | some code => (expected == "true" || expected == "false") &&
+              (keychainStatusAllowsData code == (expected == "true"))
+          | none => false
         | ["ssh-pin-sources", localPin, referencePin, expected] =>
           ([localPin, referencePin, expected].all (fun flag => flag == "true" || flag == "false")) &&
             (allowSshPinSources (localPin == "true") (referencePin == "true") ==

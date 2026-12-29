@@ -79,6 +79,24 @@ theorem store_mode_uses_only_profile_token (hasProfile hasRuntime hasAmbient : B
       if hasProfile then .ok .profileStore else .refused := by
   rfl
 
+def allowNoninteractiveKeychain (store : String) (requested : Bool) : Bool :=
+  !requested || store == "keychain"
+
+theorem explicit_noninteractive_mode_requires_keychain (store : String) :
+    allowNoninteractiveKeychain store true = true ↔ store = "keychain" := by
+  simp [allowNoninteractiveKeychain]
+
+theorem unspecified_noninteractive_mode_preserves_store (store : String) :
+    allowNoninteractiveKeychain store false = true := by
+  simp [allowNoninteractiveKeychain]
+
+def keychainStatusAllowsData (status : Int) : Bool :=
+  status == 0
+
+theorem keychain_failure_cannot_supply_data (status : Int) (failed : status ≠ 0) :
+    keychainStatusAllowsData status = false := by
+  simp [keychainStatusAllowsData, failed]
+
 /-- 3. Environment scrubbing policy. String.toUpper and toLower fold ASCII. -/
 def blockedKeyPrefixes : List String :=
   ["OP_", "KEYMAKER_TOKEN_", "FLEET_OP_TOKEN_", "BW_", "BWS_", "VAULT_TOKEN",
