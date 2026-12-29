@@ -40,7 +40,7 @@ Hit ==
 Start(client) ==
     /\ owner = 0 /\ ~FreshHit /\ ~CoolingDown
     /\ owner' = client /\ startedGeneration' = generation
-    /\ UNCHANGED <<clock, generation, storedGeneration, fetchedAt, result, grantAge, grantBound>>
+    /\ UNCHANGED <<clock, generation, storedGeneration, fetchedAt, retryAt, result, grantAge, grantBound>>
 
 Success(client) ==
     /\ owner = client
