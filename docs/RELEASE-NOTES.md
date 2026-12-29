@@ -2,8 +2,9 @@
 
 macOS Keychain profiles can opt into native noninteractive token retrieval with
 `keychain_noninteractive = true`. The installed Keymaker binary needs access
-to the existing Keychain item. Keymaker stops on denial without opening a
-prompt. Profile status checks request only item presence.
+to the existing Keychain item. Keymaker checks the selected store is unlocked
+before requesting token data and stops on denial without opening a prompt.
+Profile status checks request only item presence.
 
 # Keymaker 0.3.0
 

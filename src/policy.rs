@@ -31,6 +31,10 @@ pub fn keychain_status_allows_data(status: i32) -> bool {
     status == 0
 }
 
+pub fn keychain_ready_for_read(status: i32, unlocked: bool) -> bool {
+    keychain_status_allows_data(status) && unlocked
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MutationOutcome {
     Confirmed,

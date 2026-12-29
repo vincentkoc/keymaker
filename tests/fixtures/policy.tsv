@@ -66,3 +66,7 @@ keychain-status	-25308	false
 keychain-status	-25293	false
 keychain-status	-128	false
 keychain-status	-50	false
+keychain-preflight	0	true	true
+keychain-preflight	0	false	false
+keychain-preflight	-25308	true	false
+keychain-preflight	-25308	false	false

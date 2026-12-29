@@ -36,6 +36,11 @@ def main (args : List String) : IO Unit := do
           | some code => (expected == "true" || expected == "false") &&
               (keychainStatusAllowsData code == (expected == "true"))
           | none => false
+        | ["keychain-preflight", status, unlocked, expected] =>
+          match status.toInt? with
+          | some code => ([unlocked, expected].all (fun flag => flag == "true" || flag == "false")) &&
+              (keychainReadyForRead code (unlocked == "true") == (expected == "true"))
+          | none => false
         | ["ssh-pin-sources", localPin, referencePin, expected] =>
           ([localPin, referencePin, expected].all (fun flag => flag == "true" || flag == "false")) &&
             (allowSshPinSources (localPin == "true") (referencePin == "true") ==

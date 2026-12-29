@@ -97,6 +97,13 @@ theorem keychain_failure_cannot_supply_data (status : Int) (failed : status ≠ 
     keychainStatusAllowsData status = false := by
   simp [keychainStatusAllowsData, failed]
 
+def keychainReadyForRead (status : Int) (unlocked : Bool) : Bool :=
+  keychainStatusAllowsData status && unlocked
+
+theorem keychain_read_requires_unlocked_store (status : Int) (unlocked : Bool) :
+    keychainReadyForRead status unlocked = true ↔ status = 0 ∧ unlocked = true := by
+  simp [keychainReadyForRead, keychainStatusAllowsData]
+
 /-- 3. Environment scrubbing policy. String.toUpper and toLower fold ASCII. -/
 def blockedKeyPrefixes : List String :=
   ["OP_", "KEYMAKER_TOKEN_", "FLEET_OP_TOKEN_", "BW_", "BWS_", "VAULT_TOKEN",
