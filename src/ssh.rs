@@ -1,6 +1,8 @@
 //! Composable ephemeral TTL ssh-agent runner (`ssh-agent` for ssh/mosh/rsync/git) and hardened `ssh` wrapper.
 
 #[cfg(unix)]
+mod mosh;
+#[cfg(unix)]
 mod route;
 #[cfg(unix)]
 mod session;
@@ -375,6 +377,8 @@ pub struct SshOptions<'a> {
     pub runtime_token: bool,
     pub tty: bool,
     pub local_forward: Option<&'a str>,
+    pub mosh: bool,
+    pub mosh_ports: Option<&'a str>,
 }
 
 #[cfg(unix)]
@@ -413,7 +417,14 @@ pub fn run_hardened_ssh(
             "target enforces a fixed_command; command override is refused".into(),
         ));
     }
+    let mosh = mosh::resolve(
+        cfg,
+        options,
+        target.fixed_command.is_some(),
+        target.mosh_bind_server.as_deref(),
+    )?;
     let transport = SshTransport {
+        mosh,
         local_forward: options.local_forward.map(parse_local_forward).transpose()?,
         route,
         tty: options.tty,
@@ -472,6 +483,7 @@ pub fn run_hardened_ssh(
 #[cfg(unix)]
 struct SshTransport<'a> {
     route: Route<'a>,
+    mosh: Option<mosh::Mosh>,
     local_forward: Option<(u64, u64)>,
     tty: bool,
     remote_cmd: &'a [String],
@@ -486,9 +498,17 @@ fn run_ssh_transport(
     env: BTreeMap<String, String>,
     signals: &mut signal_hook::iterator::Signals,
 ) -> Result<i32, KeymakerError> {
-    let ssh_bin = std::env::var("KEYMAKER_SSH_BIN").unwrap_or_else(|_| "ssh".into());
+    let ssh_bin = match &transport.mosh {
+        Some(mosh) => mosh.ssh.clone(),
+        None => std::env::var("KEYMAKER_SSH_BIN").unwrap_or_else(|_| "ssh".into()),
+    };
     let kex = managed_ssh_kex(cfg, &ssh_bin)?;
     let config = managed_ssh_config(&transport.route, directory, identities, &kex)?;
+    if let Some(mosh) = &transport.mosh {
+        let mut command = mosh.command(&config, transport.remote_cmd)?;
+        return session::run(&mut command, mosh::environment(env), signals);
+    }
+
     let mut cmd = Command::new(ssh_bin);
     cmd.arg("-F").arg(config);
     if transport.tty {

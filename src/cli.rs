@@ -46,6 +46,12 @@ pub enum Commands {
         /// Forward a loopback port to a port on the SSH target.
         #[arg(long, value_name = "LOCAL:REMOTE")]
         local_forward: Option<String>,
+        /// Use a qualified Mosh frontend and client with the managed SSH route.
+        #[arg(long, conflicts_with_all = ["tty", "local_forward"])]
+        mosh: bool,
+        /// Select a UDP port or range for Mosh.
+        #[arg(long, requires = "mosh", value_name = "PORT[:PORT]")]
+        mosh_ports: Option<String>,
         #[arg(long)]
         runtime_token: bool,
         #[arg(last = true)]

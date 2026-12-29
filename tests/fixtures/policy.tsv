@@ -46,3 +46,11 @@ ssh-route	2	false	false	false
 ssh-forward	1	65535	true
 ssh-forward	0	442	false
 ssh-forward	442	65536	false
+mosh-mode	false	false	false	true
+mosh-mode	true	false	false	false
+mosh-mode	false	true	false	false
+mosh-mode	false	false	true	false
+mosh-ports	60000	60000	true
+mosh-ports	60000	60010	true
+mosh-ports	60010	60000	false
+mosh-ports	60000	65536	false

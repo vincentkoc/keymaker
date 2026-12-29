@@ -145,6 +145,8 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
             auth,
             tty,
             local_forward,
+            mosh,
+            mosh_ports,
             runtime_token,
             cmd,
         } => run_hardened_ssh(
@@ -156,6 +158,8 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
                 runtime_token,
                 tty,
                 local_forward: local_forward.as_deref(),
+                mosh,
+                mosh_ports: mosh_ports.as_deref(),
             },
             &cmd,
         ),

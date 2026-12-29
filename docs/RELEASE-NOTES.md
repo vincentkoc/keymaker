@@ -1,4 +1,4 @@
-## Unreleased
+# Keymaker 0.3.0
 
 SSH targets can pin an OpenSSH public key in local configuration. Keymaker
 checks the loaded identity against the pin before launching the connection.
@@ -11,6 +11,9 @@ agent or an enrolled vault profile. Each route pins its public identity.
 Managed SSH supports remote TTY requests, loopback port forwarding, and bounded,
 pinned jump chains. Transport cleanup owns the child process group and restores
 foreground terminal state on return.
+
+Managed Mosh reuses the pinned SSH bootstrap and accepts a configured UDP
+port range. The qualified frontend and client are SHA-256 pinned.
 
 # Keymaker 0.2.1
 

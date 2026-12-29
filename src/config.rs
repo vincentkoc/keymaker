@@ -18,6 +18,8 @@ pub struct KeymakerConfig {
     pub profiles: BTreeMap<String, ProfileConfig>,
     #[serde(default)]
     pub ssh_targets: BTreeMap<String, SshTargetConfig>,
+    #[serde(default)]
+    pub mosh: Option<MoshConfig>,
 }
 
 fn default_version() -> u32 {
@@ -104,6 +106,8 @@ pub struct SshTargetConfig {
     pub known_hosts: Option<PathBuf>,
     #[serde(default)]
     pub jump: Option<String>,
+    #[serde(default)]
+    pub mosh_bind_server: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -118,6 +122,15 @@ pub enum SshAuthConfig {
         key_ref: String,
         public_key: String,
     },
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoshConfig {
+    pub frontend: PathBuf,
+    pub frontend_sha256: String,
+    pub client: PathBuf,
+    pub client_sha256: String,
 }
 
 fn default_ttl() -> u32 {

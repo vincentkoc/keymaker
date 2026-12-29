@@ -27,10 +27,10 @@ Linux packages are tested on Ubuntu 22.04 and Rocky Linux 9. After downloading a
 
 ```sh
 # Ubuntu 22.04 x86-64; use arm64 instead of amd64 on ARM64.
-sudo dpkg -i ./keymaker_0.2.1_amd64.deb
+sudo dpkg -i ./keymaker_0.3.0_amd64.deb
 
 # Rocky Linux 9 x86-64; use aarch64 instead of x86_64 on ARM64.
-sudo rpm -i ./keymaker-0.2.1-1.x86_64.rpm
+sudo rpm -i ./keymaker-0.3.0-1.x86_64.rpm
 ```
 
 </details>
@@ -129,6 +129,13 @@ Managed SSH accepts `--tty` and `--local-forward LOCAL:REMOTE`. Local forwards
 bind to loopback and fail if their listener cannot start. Set `jump` on a target
 to the name of another registered target. Every hop must pin its public identity
 and known-hosts file. A route has up to four hops under one auth authority.
+
+Managed Mosh uses the same SSH route for bootstrap. Configure the absolute
+`frontend` and `client` paths and their SHA-256 digests in `[mosh]`. Run
+`keymaker ssh builder --auth desktop --mosh --mosh-ports 60000:60010` to
+select a UDP range. The server binds to its SSH endpoint address by default.
+For a qualified route, `mosh_bind_server` can select another bind address on
+the SSH target. Use the SSH mode for TCP forwarding.
 
 ## Backends
 
