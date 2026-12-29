@@ -2,7 +2,7 @@ use crate::error::KeymakerError;
 use crate::fs_guard::{default_config_root, read_private_file};
 use crate::policy::{is_valid_env_name, is_valid_profile_name, ProfilePolicy};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -35,6 +35,43 @@ pub struct ProfileConfig {
     pub binary: Option<String>,
     #[serde(default)]
     pub keys: BTreeMap<String, String>,
+    #[serde(default)]
+    pub cache: Option<CacheConfig>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CacheConfig {
+    pub store: String,
+    pub keys: BTreeSet<String>,
+    pub refresh_after: String,
+    pub max_age: String,
+    #[serde(default)]
+    pub keychain_path: Option<PathBuf>,
+}
+
+impl CacheConfig {
+    pub fn lifetimes(&self) -> Result<(u64, u64), KeymakerError> {
+        fn seconds(value: &str) -> Option<u64> {
+            let (digits, unit) = value.split_at_checked(value.len().checked_sub(1)?)?;
+            let multiplier = match unit {
+                "s" => 1,
+                "m" => 60,
+                "h" => 3600,
+                _ => return None,
+            };
+            digits.parse::<u64>().ok()?.checked_mul(multiplier)
+        }
+        let values = seconds(&self.refresh_after).zip(seconds(&self.max_age));
+        match values {
+            Some((refresh, max)) if refresh > 0 && refresh <= max && max <= 86_400 => {
+                Ok((refresh, max))
+            }
+            _ => Err(KeymakerError::Refusal(
+                "cache requires 0 < refresh_after <= max_age <= 24h (s, m or h)".into(),
+            )),
+        }
+    }
 }
 
 fn default_token_store() -> String {
@@ -107,6 +144,30 @@ impl KeymakerConfig {
                 return Err(KeymakerError::Refusal(format!(
                     "profile '{name}' must pin at least one non-empty vault"
                 )));
+            }
+            if let Some(cache) = &p.cache {
+                if p.backend != "1password"
+                    || !matches!(cache.store.as_str(), "os" | "keychain")
+                    || !matches!(p.token_store.as_str(), "keychain" | "file")
+                    || !p
+                        .binary
+                        .as_ref()
+                        .is_some_and(|path| Path::new(path).is_absolute())
+                    || cache.keys.is_empty()
+                    || !cache.keys.iter().all(|key| {
+                        matches!(key.as_str(), "EXAMPLE_API_KEY" | "ANOTHER_EXAMPLE_API_KEY")
+                            && p.keys.contains_key(key)
+                    })
+                    || cache
+                        .keychain_path
+                        .as_ref()
+                        .is_some_and(|path| !path.is_absolute())
+                {
+                    return Err(KeymakerError::Refusal(format!(
+                        "profile '{name}' cache requires a local 1Password enrollment, an absolute provider binary, registered API keys and an OS store"
+                    )));
+                }
+                cache.lifetimes()?;
             }
             for key_name in p.keys.keys() {
                 if !is_valid_env_name(key_name) {

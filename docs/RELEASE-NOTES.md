@@ -1,3 +1,11 @@
+## macOS API key caching
+
+Keymaker can cache explicitly registered example API keys in
+macOS Keychain. Successful refresh renews the cache. Recognized 1Password
+rate limiting can reuse a matching entry up to its configured expiry.
+Inspect or clear entries with `keymaker cache status` and `keymaker cache clear`.
+SSH, Linux, and Windows keep their existing credential paths.
+
 Keymaker's first release provides native binaries for Linux x86-64 and ARM64,
 macOS Intel and Apple Silicon, and Windows x86-64. Linux downloads include
 statically linked archives and DEB/RPM packages. Checksums and a source-bound

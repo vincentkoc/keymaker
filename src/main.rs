@@ -1,6 +1,7 @@
 use clap::Parser;
 use keymaker::backends::{backend_for, BackendContext, DocBackupRequest, DoctorFinding};
-use keymaker::cli::{Cli, Commands};
+use keymaker::cache;
+use keymaker::cli::{CacheCommand, Cli, Commands};
 use keymaker::config::KeymakerConfig;
 use keymaker::crypto_policy::{audit_ssh_config_text, CryptoFinding};
 use keymaker::env_scrub::clean_process_env_excluding;
@@ -68,7 +69,7 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
             let backend = backend_for(&p.backend)?;
             let policy = p.policy(backend.scheme());
 
-            let mut requested: Vec<(String, keymaker::policy::SecretRef)> = Vec::new();
+            let mut requested = Vec::new();
             for key_name in &keys {
                 if !is_valid_env_name(key_name) {
                     return Err(KeymakerError::Refusal(format!(
@@ -82,7 +83,7 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
                 })?;
                 let parsed = backend.parse_ref(raw_ref)?;
                 check_ref(&policy, &parsed)?;
-                requested.push((key_name.clone(), parsed));
+                requested.push((key_name.clone(), parsed, true));
             }
             for spec in &envs {
                 let (env_k, raw_ref) = spec.split_once('=').ok_or_else(|| {
@@ -95,7 +96,7 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
                 }
                 let parsed = backend.parse_ref(raw_ref)?;
                 check_ref(&policy, &parsed)?;
-                requested.push((env_k.to_string(), parsed));
+                requested.push((env_k.to_string(), parsed, false));
             }
 
             let token = load_profile_token(&root, &profile, p, runtime_token)?;
@@ -103,9 +104,25 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
                 .with_bootstrap_names(&cfg);
             let mut child_env = clean_process_env_excluding(&cfg.bootstrap_env_names());
             let mut resolved_secrets: Vec<(String, Zeroizing<String>)> = Vec::new();
-            for (k, r) in &requested {
-                let val = backend.resolve(&ctx, r)?;
-                resolved_secrets.push((k.clone(), val));
+            for (key, reference, named) in requested {
+                let fetch = || backend.resolve(&ctx, &reference);
+                let value = match p
+                    .cache
+                    .as_ref()
+                    .filter(|cache| named && cache.keys.contains(&key))
+                {
+                    Some(_) if runtime_token => {
+                        return Err(KeymakerError::Refusal(
+                            "API caching requires the enrolled profile token, not a runtime token"
+                                .into(),
+                        ));
+                    }
+                    Some(config) => cache::resolve(
+                        &root, config, &profile, &key, &reference, &ctx.token, fetch,
+                    )?,
+                    None => fetch()?,
+                };
+                resolved_secrets.push((key, value));
             }
             for (k, v) in &resolved_secrets {
                 child_env.insert(k.clone(), v.as_str().to_string());
@@ -239,6 +256,30 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
                 },
             )?;
             println!("{}", serde_json::to_string_pretty(&out).unwrap());
+            Ok(0)
+        }
+        Commands::Cache { command } => {
+            let (profile, key, clear) = match command {
+                CacheCommand::Status { profile, key } => (profile, key, false),
+                CacheCommand::Clear { profile, key } => (profile, key, true),
+            };
+            let config = cfg
+                .get_profile(&profile)?
+                .cache
+                .as_ref()
+                .filter(|config| config.keys.contains(&key))
+                .ok_or_else(|| {
+                    KeymakerError::Refusal("API cache is not enabled for this key".into())
+                })?;
+            if clear {
+                cache::clear(&root, config, &profile, &key)?;
+            } else {
+                let status = cache::status(&root, config, &profile, &key)?;
+                println!(
+                    "{}",
+                    serde_json::to_string(&status).expect("cache status serialization")
+                );
+            }
             Ok(0)
         }
         Commands::Status => {

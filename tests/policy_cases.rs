@@ -13,6 +13,17 @@ fn lean_and_rust_share_policy_cases() {
                 let keep = scrub_pairs_excluding([(*key, *value)], &names).contains_key(*key);
                 matches!((*expectation, keep), ("keep", true) | ("drop", false))
             }
+            ["cache", bound, age, refresh, max, limited, expected] => {
+                let flag = |value: &str| value.parse::<bool>().unwrap();
+                let time = |value: &str| value.parse::<u64>().unwrap();
+                keymaker::cache::may_serve(
+                    flag(bound),
+                    time(age),
+                    time(refresh),
+                    time(max),
+                    flag(limited),
+                ) == flag(expected)
+            }
             ["mutation", outcome, action] => {
                 let outcome = match *outcome {
                     "confirmed" => MutationOutcome::Confirmed,

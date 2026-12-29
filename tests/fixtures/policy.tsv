@@ -8,3 +8,10 @@ env		PATH	ordinary	keep
 mutation	confirmed	finish
 mutation	failed-before-write	refuse
 mutation	uncertain-timeout	stop
+cache	true	0	12	24	false	true
+cache	true	11	12	24	false	true
+cache	true	12	12	24	false	false
+cache	true	12	12	24	true	true
+cache	true	23	12	24	true	true
+cache	true	24	12	24	true	false
+cache	false	1	12	24	true	false

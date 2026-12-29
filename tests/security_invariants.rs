@@ -758,3 +758,134 @@ binary = "{}"
         .unwrap();
     assert_eq!(unc.status.code(), Some(3));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_keychain_cache_coalesces_processes_and_clear_forces_a_fetch() {
+    use security_framework::os::macos::keychain::CreateOptions;
+    use std::os::unix::fs::PermissionsExt;
+
+    if std::env::var_os("KEYMAKER_TEST_KEYCHAIN").is_none() {
+        return;
+    }
+
+    struct FixtureKeychain(PathBuf);
+    impl Drop for FixtureKeychain {
+        fn drop(&mut self) {
+            let _ = Command::new("/usr/bin/security")
+                .arg("delete-keychain")
+                .arg(&self.0)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+
+    let tmp = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let keychain = FixtureKeychain(tmp.path().join("keymaker-cache.keychain-db"));
+    CreateOptions::new()
+        .password("synthetic test keychain password")
+        .create(&keychain.0)
+        .unwrap();
+    fs::set_permissions(&keychain.0, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let count = tmp.path().join("provider-reads");
+    let deny = tmp.path().join("deny");
+    let op = tmp.path().join("fake-op");
+    write_exec(&op, &format!(
+        "#!/bin/sh\n[ \"$1\" = read ] || exit 9\n[ \"$OP_SERVICE_ACCOUNT_TOKEN\" = synthetic-enrollment ] || exit 8\nprintf 'read\\n' >> '{}'\n[ ! -e '{}' ] || {{ printf 'access denied\\n' >&2; exit 1; }}\nsleep 1\nprintf synthetic-example-key",
+        count.display(), deny.display()
+    ));
+    let cfg = format!(
+        r#"
+[profiles.personal]
+backend = "1password"
+vaults = ["{VAULT_A}"]
+token_store = "file"
+binary = "{}"
+
+[profiles.personal.keys]
+EXAMPLE_API_KEY = "op://{VAULT_A}/item/field"
+
+[profiles.personal.cache]
+store = "keychain"
+keys = ["EXAMPLE_API_KEY"]
+refresh_after = "12h"
+max_age = "24h"
+keychain_path = "{}"
+"#,
+        op.display(),
+        keychain.0.display()
+    );
+    let root = setup_protected_config(&tmp, &cfg, Some("synthetic-enrollment"));
+    let command = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_keymaker"));
+        command.args(args).env("KEYMAKER_CONFIG_DIR", &root);
+        command
+    };
+    let args = [
+        "run", "personal", "--key", "EXAMPLE_API_KEY", "--", "/bin/sh", "-c",
+        "[ \"$EXAMPLE_API_KEY\" = synthetic-example-key ] && [ -z \"${OP_SERVICE_ACCOUNT_TOKEN+x}\" ]",
+    ];
+    let mut first = command(&args).spawn().unwrap();
+    let mut second = command(&args).spawn().unwrap();
+    let first = first.wait().unwrap();
+    let second = second.wait().unwrap();
+    assert!(first.success(), "first cache consumer exited with {first}");
+    assert!(
+        second.success(),
+        "second cache consumer exited with {second}"
+    );
+    assert_eq!(fs::read_to_string(&count).unwrap(), "read\n");
+
+    let status = command(&["cache", "status", "personal", "--key", "EXAMPLE_API_KEY"])
+        .output()
+        .unwrap();
+    assert!(status.status.success());
+    assert!(!String::from_utf8_lossy(&status.stdout).contains("synthetic-example-key"));
+    let value: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert_eq!(value["cached"], true);
+    assert_eq!(
+        value["expires_at_unix"].as_u64().unwrap() - value["fetched_at_unix"].as_u64().unwrap(),
+        86_400
+    );
+
+    assert!(
+        command(&["cache", "clear", "personal", "--key", "EXAMPLE_API_KEY"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(&deny, "").unwrap();
+    assert!(!command(&args).status().unwrap().success());
+    assert_eq!(fs::read_to_string(&count).unwrap(), "read\nread\n");
+    fs::remove_file(&deny).unwrap();
+    assert!(command(&args).status().unwrap().success());
+    fs::write(root.join("tokens/personal.token"), "changed-enrollment\n").unwrap();
+    assert!(!command(&args).status().unwrap().success());
+}
+
+#[test]
+fn concurrent_private_directory_creation_is_never_observed_as_public() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Barrier;
+
+    let tmp = TempDir::new().unwrap();
+    let directory = tmp.path().join("cache-locks");
+    let barrier = Barrier::new(8);
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                barrier.wait();
+                keymaker::fs_guard::ensure_private_dir(&directory, true).unwrap();
+                assert_eq!(
+                    fs::metadata(&directory).unwrap().permissions().mode() & 0o077,
+                    0,
+                );
+            });
+        }
+    });
+}
