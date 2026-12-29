@@ -25,6 +25,9 @@ def main (args : List String) : IO Unit := do
         | ["env", names, key, value, expectation] =>
           (expectation == "keep" || expectation == "drop") &&
             (allowEnvPair (names.splitOn ",") key value == (expectation == "keep"))
+        | ["cache-store", platform, store, expected] =>
+          ((expected == "true") || (expected == "false")) &&
+            (cacheStoreSupported platform store == (expected == "true"))
         | ["cache", bound, age, refresh, max, limited, expected] =>
           match age.toNat?, refresh.toNat?, max.toNat? with
           | some a, some r, some m =>

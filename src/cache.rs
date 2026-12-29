@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 const RETRY_DELAY: u64 = 60;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 const MAX_RECORD: usize = 4096;
 
 #[derive(Deserialize, Serialize, Zeroize, ZeroizeOnDrop)]
@@ -73,6 +73,14 @@ pub fn may_serve(
     rate_limited: bool,
 ) -> bool {
     binding_matches && age < max && (age < refresh || rate_limited)
+}
+
+/// Store selection is part of the shared cache policy.
+pub fn store_supported(platform: &str, store: &str) -> bool {
+    matches!(
+        (platform, store),
+        ("macos", "os" | "keychain") | ("linux", "os" | "systemd")
+    )
 }
 
 fn resolve_entry(
@@ -209,18 +217,66 @@ pub fn clear(
     platform::open(root, config, profile, key)?.clear()
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn lock_slot(
+    root: &Path,
+    profile: &str,
+    key: &str,
+) -> Result<(std::path::PathBuf, String, String, std::fs::File), KeymakerError> {
+    use crate::fs_guard::ensure_private_dir;
+    use std::fs::{OpenOptions, TryLockError};
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use std::time::{Duration, Instant};
+    ensure_private_dir(root, false)?;
+    let canonical = root.canonicalize()?;
+    let scope = hex::encode(Sha256::digest(canonical.as_os_str().as_encoded_bytes()));
+    let account = format!("{profile}/{key}@{scope}");
+    let slot = hex::encode(Sha256::digest(account.as_bytes()));
+    let directory = canonical.join("cache-locks");
+    ensure_private_dir(&directory, true)?;
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(directory.join(&slot))?;
+    let meta = lock.metadata()?;
+    if !meta.is_file()
+        || meta.nlink() != 1
+        || meta.mode() & 0o077 != 0
+        || meta.uid() != unsafe { libc::geteuid() }
+    {
+        return Err(invalid_cache());
+    }
+    let deadline = Instant::now() + Duration::from_secs(50);
+    loop {
+        match lock.try_lock() {
+            Ok(()) => break,
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(TryLockError::WouldBlock) => {
+                return Err(KeymakerError::Refusal(
+                    "API cache refresh already in progress".into(),
+                ));
+            }
+            Err(TryLockError::Error(error)) => return Err(error.into()),
+        }
+    }
+    Ok((canonical, account, slot, lock))
+}
+
 #[cfg(target_os = "macos")]
 mod platform {
     use super::{invalid_cache, CacheConfig, Entry, KeymakerError, Storage, MAX_RECORD};
-    use crate::fs_guard::{ensure_private_dir, open_private_file};
+    use crate::fs_guard::open_private_file;
     use security_framework::base::Error;
     use security_framework::os::macos::keychain::SecKeychain;
     use security_framework_sys::keychain::SecKeychainSetUserInteractionAllowed;
-    use sha2::{Digest, Sha256};
-    use std::fs::{File, OpenOptions, TryLockError};
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use std::fs::File;
     use std::path::Path;
-    use std::time::{Duration, Instant};
     use zeroize::Zeroizing;
 
     const SERVICE: &str = "keymaker.cache";
@@ -245,43 +301,12 @@ mod platform {
         profile: &str,
         key: &str,
     ) -> Result<Keychain, KeymakerError> {
-        ensure_private_dir(root, false)?;
-        let canonical = root.canonicalize()?;
-        let scope = hex::encode(Sha256::digest(canonical.as_os_str().as_encoded_bytes()));
-        let account = format!("{profile}/{key}@{scope}");
-        let directory = canonical.join("cache-locks");
-        ensure_private_dir(&directory, true)?;
-        let lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(directory.join(hex::encode(Sha256::digest(account.as_bytes()))))?;
-        let meta = lock.metadata()?;
-        if !meta.is_file()
-            || meta.nlink() != 1
-            || meta.mode() & 0o077 != 0
-            || meta.uid() != unsafe { libc::geteuid() }
-        {
-            return Err(invalid_cache());
+        if !super::store_supported(std::env::consts::OS, &config.store) {
+            return Err(KeymakerError::Refusal(
+                "systemd API caching requires Linux".into(),
+            ));
         }
-        let deadline = Instant::now() + Duration::from_secs(50);
-        loop {
-            match lock.try_lock() {
-                Ok(()) => break,
-                Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(25));
-                }
-                Err(TryLockError::WouldBlock) => {
-                    return Err(KeymakerError::Refusal(
-                        "API cache refresh already in progress".into(),
-                    ));
-                }
-                Err(TryLockError::Error(error)) => return Err(error.into()),
-            }
-        }
+        let (_, account, _, lock) = super::lock_slot(root, profile, key)?;
         let code = unsafe { SecKeychainSetUserInteractionAllowed(0) };
         if code != 0 {
             return Err(os_error(Error::from_code(code)));
@@ -346,7 +371,7 @@ mod platform {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod platform {
     use super::{CacheConfig, Entry, KeymakerError, Path, Storage};
 
@@ -497,5 +522,113 @@ mod tests {
         resolve_entry(&storage, "two".into(), 100, 200, 102, || Ok(102), normal).unwrap();
         assert!(resolve_entry(&storage, "two".into(), 100, 200, 202, || Ok(202), denied).is_err());
         assert!(storage.read().unwrap().is_none());
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod platform {
+    use super::{invalid_cache, lock_slot, CacheConfig, Entry, KeymakerError, Storage, MAX_RECORD};
+    use crate::backends::process;
+    use crate::fs_guard::{ensure_private_dir, open_private_file, write_private_file_atomic};
+    use std::fs::{self, File};
+    use std::io::{ErrorKind, Read};
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::time::Duration;
+    use zeroize::Zeroizing;
+
+    const MAX_CIPHERTEXT: usize = 16 * 1024;
+
+    pub struct SystemdStore {
+        name: String,
+        path: PathBuf,
+        _lock: File,
+    }
+
+    pub fn open(
+        root: &Path,
+        config: &CacheConfig,
+        profile: &str,
+        key: &str,
+    ) -> Result<SystemdStore, KeymakerError> {
+        if !super::store_supported(std::env::consts::OS, &config.store)
+            || config.keychain_path.is_some()
+        {
+            return Err(KeymakerError::Refusal(
+                "Keychain API caching requires macOS".into(),
+            ));
+        }
+        let (root, _, slot, lock) = lock_slot(root, profile, key)?;
+        let directory = root.join("cache");
+        ensure_private_dir(&directory, true)?;
+        let name = format!("keymaker-{slot}");
+        let path = directory.join(&name);
+        Ok(SystemdStore {
+            name,
+            path,
+            _lock: lock,
+        })
+    }
+
+    impl SystemdStore {
+        fn systemd(
+            &self,
+            input: &[u8],
+            encrypt: bool,
+        ) -> Result<Zeroizing<Vec<u8>>, KeymakerError> {
+            let mut cmd = Command::new("/usr/bin/systemd-creds");
+            cmd.env_clear()
+                .args(["--no-ask-password", "--user", "--name", &self.name]);
+            if encrypt {
+                cmd.arg("--with-key=host");
+            }
+            cmd.args([if encrypt { "encrypt" } else { "decrypt" }, "-", "-"]);
+            process::capture(
+                &mut cmd,
+                Duration::from_secs(3),
+                if encrypt { MAX_CIPHERTEXT } else { MAX_RECORD },
+                Some(input),
+                "systemd user credential store",
+                false,
+            )
+        }
+    }
+
+    impl Storage for SystemdStore {
+        fn read(&self) -> Result<Option<Entry>, KeymakerError> {
+            match self.path.symlink_metadata() {
+                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+                Err(error) => return Err(error.into()),
+                Ok(_) => (),
+            }
+            let mut encrypted = Vec::new();
+            open_private_file(&self.path)?
+                .take((MAX_CIPHERTEXT + 1) as u64)
+                .read_to_end(&mut encrypted)?;
+            if encrypted.len() > MAX_CIPHERTEXT {
+                return Err(invalid_cache());
+            }
+            let bytes = self.systemd(&encrypted, false)?;
+            serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|_| invalid_cache())
+        }
+
+        fn write(&self, entry: &Entry) -> Result<(), KeymakerError> {
+            let data = Zeroizing::new(serde_json::to_vec(entry).map_err(|_| invalid_cache())?);
+            if data.len() > MAX_RECORD {
+                return Err(invalid_cache());
+            }
+            let encrypted = self.systemd(&data, true)?;
+            write_private_file_atomic(&self.path, &encrypted)
+        }
+
+        fn clear(&self) -> Result<(), KeymakerError> {
+            match fs::remove_file(&self.path) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error.into()),
+            }
+        }
     }
 }

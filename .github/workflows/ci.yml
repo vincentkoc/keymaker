@@ -29,8 +29,8 @@ jobs:
       - name: Qualify the macOS Keychain cache
         if: runner.os == 'macOS'
         env:
-          KEYMAKER_TEST_KEYCHAIN: "1"
-        run: cargo test --locked --test security_invariants macos_keychain_cache_coalesces_processes_and_clear_forces_a_fetch
+          KEYMAKER_TEST_OS_CACHE: "1"
+        run: cargo test --locked --test security_invariants native_os_cache_coalesces_processes_and_clear_forces_a_fetch
 
   lean-proofs:
     runs-on: ubuntu-latest
@@ -70,3 +70,18 @@ jobs:
             --output "$jar"
           printf '%s  %s\n' 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88 "$jar" | sha256sum --check
           java -XX:+UseParallelGC -Xmx256m -jar "$jar" -metadir "$RUNNER_TEMP/tlc-cache" -config ApiCache.cfg ApiCache.tla
+
+  linux-cache:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Qualify the systemd user credential cache
+        env:
+          KEYMAKER_TEST_OS_CACHE: "1"
+        run: |
+          sudo systemd-creds setup
+          systemd-creds --version
+          cargo test --locked --test security_invariants native_os_cache_coalesces_processes_and_clear_forces_a_fetch

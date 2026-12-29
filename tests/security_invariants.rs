@@ -759,35 +759,17 @@ binary = "{}"
     assert_eq!(unc.status.code(), Some(3));
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
-fn macos_keychain_cache_coalesces_processes_and_clear_forces_a_fetch() {
-    use security_framework::os::macos::keychain::CreateOptions;
-    use std::os::unix::fs::PermissionsExt;
-
-    if std::env::var_os("KEYMAKER_TEST_KEYCHAIN").is_none() {
+fn native_os_cache_coalesces_processes_and_clear_forces_a_fetch() {
+    if std::env::var_os("KEYMAKER_TEST_OS_CACHE").is_none() {
         return;
     }
-
-    struct FixtureKeychain(PathBuf);
-    impl Drop for FixtureKeychain {
-        fn drop(&mut self) {
-            let _ = Command::new("/usr/bin/security")
-                .arg("delete-keychain")
-                .arg(&self.0)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        }
-    }
-
     let tmp = TempDir::new().unwrap();
-    let keychain = FixtureKeychain(tmp.path().join("keymaker-cache.keychain-db"));
-    CreateOptions::new()
-        .password("synthetic test keychain password")
-        .create(&keychain.0)
-        .unwrap();
-    fs::set_permissions(&keychain.0, fs::Permissions::from_mode(0o600)).unwrap();
+    #[cfg(target_os = "linux")]
+    let store_config = "store = \"systemd\"";
+    #[cfg(target_os = "macos")]
+    let (_keychain, store_config) = macos_test_keychain(&tmp);
 
     let count = tmp.path().join("provider-reads");
     let deny = tmp.path().join("deny");
@@ -808,14 +790,12 @@ binary = "{}"
 OPENAI_API_KEY = "op://{VAULT_A}/item/field"
 
 [profiles.personal.cache]
-store = "keychain"
+{store_config}
 keys = ["OPENAI_API_KEY"]
 refresh_after = "12h"
 max_age = "24h"
-keychain_path = "{}"
 "#,
-        op.display(),
-        keychain.0.display()
+        op.display()
     );
     let root = setup_protected_config(&tmp, &cfg, Some("synthetic-enrollment"));
     let command = |args: &[&str]| {
@@ -832,6 +812,18 @@ keychain_path = "{}"
     assert!(first.wait().unwrap().success());
     assert!(second.wait().unwrap().success());
     assert_eq!(fs::read_to_string(&count).unwrap(), "read\n");
+    #[cfg(target_os = "linux")]
+    {
+        let encrypted = fs::read_dir(root.join("cache"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert!(!fs::read_to_string(encrypted)
+            .unwrap()
+            .contains("synthetic-openai-key"));
+    }
 
     let status = command(&["cache", "status", "personal", "--key", "OPENAI_API_KEY"])
         .output()
@@ -858,4 +850,36 @@ keychain_path = "{}"
     assert!(command(&args).status().unwrap().success());
     fs::write(root.join("tokens/personal.token"), "changed-enrollment\n").unwrap();
     assert!(!command(&args).status().unwrap().success());
+}
+
+#[cfg(target_os = "macos")]
+struct FixtureKeychain(PathBuf);
+
+#[cfg(target_os = "macos")]
+impl Drop for FixtureKeychain {
+    fn drop(&mut self) {
+        let _ = Command::new("/usr/bin/security")
+            .arg("delete-keychain")
+            .arg(&self.0)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_test_keychain(tmp: &TempDir) -> (FixtureKeychain, String) {
+    use security_framework::os::macos::keychain::CreateOptions;
+    use std::os::unix::fs::PermissionsExt;
+    let keychain = FixtureKeychain(tmp.path().join("keymaker-cache.keychain-db"));
+    CreateOptions::new()
+        .password("synthetic test keychain password")
+        .create(&keychain.0)
+        .unwrap();
+    fs::set_permissions(&keychain.0, fs::Permissions::from_mode(0o600)).unwrap();
+    let store_config = format!(
+        "store = \"keychain\"\nkeychain_path = \"{}\"",
+        keychain.0.display()
+    );
+    (keychain, store_config)
 }

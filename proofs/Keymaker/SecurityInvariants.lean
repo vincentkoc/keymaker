@@ -251,4 +251,15 @@ theorem stale_cache_requires_rate_limit (bound : Bool) (age refresh max : Nat)
     (stale : refresh ≤ age) : mayServeCachedKey bound age refresh max false = false := by
   simp [mayServeCachedKey, Nat.not_lt.mpr stale]
 
+def cacheStoreSupported (platform store : String) : Bool :=
+  (platform == "macos" && (store == "os" || store == "keychain")) ||
+    (platform == "linux" && (store == "os" || store == "systemd"))
+
+theorem windows_cache_is_unavailable (store : String) :
+    cacheStoreSupported "windows" store = false := by
+  simp [cacheStoreSupported]
+
+theorem linux_does_not_substitute_keychain :
+    cacheStoreSupported "linux" "keychain" = false := by decide
+
 end Keymaker
