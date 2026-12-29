@@ -2,6 +2,8 @@
 
 SSH targets can pin an OpenSSH public key in local configuration. Keymaker
 checks the loaded identity against the pin before launching the connection.
+Temporary SSH agents also work when a deeply nested temporary directory
+would exceed the operating system's socket path limit.
 
 Named SSH auth routes allow the same registered target to use an existing local
 agent or an enrolled vault profile. Each route pins its public identity.
