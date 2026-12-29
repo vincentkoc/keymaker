@@ -781,7 +781,10 @@ fn macos_keychain_cache_coalesces_processes_and_clear_forces_a_fetch() {
         }
     }
 
-    let tmp = TempDir::new().unwrap();
+    let tmp = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
     let keychain = FixtureKeychain(tmp.path().join("keymaker-cache.keychain-db"));
     CreateOptions::new()
         .password("synthetic test keychain password")
@@ -829,8 +832,13 @@ keychain_path = "{}"
     ];
     let mut first = command(&args).spawn().unwrap();
     let mut second = command(&args).spawn().unwrap();
-    assert!(first.wait().unwrap().success());
-    assert!(second.wait().unwrap().success());
+    let first = first.wait().unwrap();
+    let second = second.wait().unwrap();
+    assert!(first.success(), "first cache consumer exited with {first}");
+    assert!(
+        second.success(),
+        "second cache consumer exited with {second}"
+    );
     assert_eq!(fs::read_to_string(&count).unwrap(), "read\n");
 
     let status = command(&["cache", "status", "personal", "--key", "OPENAI_API_KEY"])
