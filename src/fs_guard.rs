@@ -39,12 +39,16 @@ pub fn ensure_private_dir(dir: &Path, create: bool) -> Result<(), KeymakerError>
                 dir.display()
             )));
         }
-        fs::create_dir_all(dir)?;
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)?;
         }
+        #[cfg(not(unix))]
+        fs::create_dir_all(dir)?;
     }
     let meta = fs::symlink_metadata(dir)?;
     if meta.file_type().is_symlink() || !meta.is_dir() {
