@@ -21,6 +21,7 @@ use {
     route::{Auth, Route, VaultSshAuth},
     std::collections::BTreeMap,
     std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
+    std::os::unix::net::SocketAddr,
     std::path::PathBuf,
     std::process::{Child, Command, Stdio},
     std::time::{Duration, Instant},
@@ -63,13 +64,49 @@ struct ScopedAgent {
 }
 
 #[cfg(unix)]
+const AGENT_SOCKET: &str = "agent.sock";
+
+#[cfg(unix)]
+fn agent_socket_dir(temp_root: &Path) -> Result<TempDir, KeymakerError> {
+    let mut builder = tempfile::Builder::new();
+    builder
+        .prefix("keymaker-agent-")
+        .permissions(std::fs::Permissions::from_mode(0o700));
+    if temp_root.is_absolute() {
+        let dir = builder.tempdir_in(temp_root)?;
+        if SocketAddr::from_pathname(dir.path().join(AGENT_SOCKET)).is_ok() {
+            return Ok(dir);
+        }
+    }
+
+    // Nested runner paths can exceed the platform's Unix socket address size.
+    // Use the system's short temp path for this private socket directory only.
+    Ok(builder.tempdir_in(std::fs::canonicalize("/tmp")?)?)
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn agent_socket_fits_with_a_long_temp_root() {
+    let fixture = tempfile::tempdir().unwrap();
+    let long_root = fixture.path().join("long".repeat(35));
+    std::fs::create_dir(&long_root).unwrap();
+
+    let dir = agent_socket_dir(&long_root).unwrap();
+    let socket = dir.path().join(AGENT_SOCKET);
+    assert!(!socket.starts_with(&long_root));
+    assert!(SocketAddr::from_pathname(socket).is_ok());
+    assert_eq!(
+        dir.path().metadata().unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(long_root.read_dir().unwrap().count(), 0);
+}
+
+#[cfg(unix)]
 impl ScopedAgent {
     fn start(ctx: &BackendContext, ttl_seconds: u32) -> Result<Self, KeymakerError> {
-        let dir = tempfile::Builder::new()
-            .prefix("keymaker-agent-")
-            .permissions(std::fs::Permissions::from_mode(0o700))
-            .tempdir()?;
-        let socket = dir.path().join("agent.sock");
+        let dir = agent_socket_dir(&std::env::temp_dir())?;
+        let socket = dir.path().join(AGENT_SOCKET);
         let agent = std::env::var("KEYMAKER_SSH_AGENT_BIN").unwrap_or_else(|_| "ssh-agent".into());
         let child = ctx
             .command(agent)
@@ -101,7 +138,7 @@ impl ScopedAgent {
     }
 
     fn socket(&self) -> PathBuf {
-        self.dir.path().join("agent.sock")
+        self.dir.path().join(AGENT_SOCKET)
     }
 }
 
