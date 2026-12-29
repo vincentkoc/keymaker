@@ -234,4 +234,21 @@ theorem weak_ciphers_rejected :
     allowCipher .arcfour = false := by
   exact ⟨rfl, rfl, rfl⟩
 
+/-! ## API cache delivery policy -/
+
+def mayServeCachedKey (bindingMatches : Bool) (age refresh max : Nat) (rateLimited : Bool) : Bool :=
+  bindingMatches && decide (age < max) && (decide (age < refresh) || rateLimited)
+
+theorem cache_requires_binding (age refresh max : Nat) (limited : Bool) :
+    mayServeCachedKey false age refresh max limited = false := by
+  simp [mayServeCachedKey]
+
+theorem cache_never_serves_at_hard_expiry (bound limited : Bool) (age refresh max : Nat)
+    (expired : max ≤ age) : mayServeCachedKey bound age refresh max limited = false := by
+  simp [mayServeCachedKey, Nat.not_lt.mpr expired]
+
+theorem stale_cache_requires_rate_limit (bound : Bool) (age refresh max : Nat)
+    (stale : refresh ≤ age) : mayServeCachedKey bound age refresh max false = false := by
+  simp [mayServeCachedKey, Nat.not_lt.mpr stale]
+
 end Keymaker

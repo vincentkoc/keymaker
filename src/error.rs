@@ -11,6 +11,9 @@ pub enum KeymakerError {
     #[error("backend error: {0}")]
     Backend(String),
 
+    #[error("1Password read rate-limited")]
+    RateLimited,
+
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -20,7 +23,7 @@ impl KeymakerError {
         match self {
             Self::Refusal(_) => 2,
             Self::Uncertain(_) => 3,
-            Self::Backend(_) | Self::Io(_) => 1,
+            Self::Backend(_) | Self::Io(_) | Self::RateLimited => 1,
         }
     }
 }

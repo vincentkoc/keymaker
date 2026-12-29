@@ -80,6 +80,27 @@ pub enum Commands {
     },
     /// Show profiles, pinned vaults, registered key names, SSH targets, and crypto warnings
     Status,
+    /// Inspect or clear a named API credential cache entry
+    Cache {
+        #[command(subcommand)]
+        command: CacheCommand,
+    },
     /// Audit config permissions, backend CLIs, and weak SSH ciphers/keys
     Doctor,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CacheCommand {
+    /// Show cache timestamps without revealing credentials
+    Status {
+        profile: String,
+        #[arg(long)]
+        key: String,
+    },
+    /// Delete a cached credential and its refresh cooldown
+    Clear {
+        profile: String,
+        #[arg(long)]
+        key: String,
+    },
 }

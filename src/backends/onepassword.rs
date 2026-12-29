@@ -54,15 +54,36 @@ impl OnePasswordBackend {
         } else {
             process::DEFAULT_OUTPUT_LIMIT
         };
-        process::capture(
+        process::capture_classified(
             &mut cmd,
             Duration::from_secs(ctx.timeout_secs.max(1)),
             limit,
             stdin_bytes,
             "1Password CLI",
             uncertain_on_timeout,
+            args.starts_with(&["read"]).then_some(classify_read_error),
         )
     }
+}
+
+fn classify_read_error(message: &[u8]) -> Option<KeymakerError> {
+    let text = std::str::from_utf8(message).ok()?;
+    let line = text.trim();
+    let diagnostic = line
+        .strip_prefix("[ERROR] ")
+        .map_or(line, |rest| rest.splitn(3, ' ').nth(2).unwrap_or(rest));
+    let retry = diagnostic
+        .strip_prefix("Too many requests. Your client has been rate-limited. Try again in ");
+    if diagnostic == "Too many requests. Your client has been rate-limited."
+        || retry.is_some_and(|suffix| {
+            suffix.strip_suffix(" seconds").is_some_and(|seconds| {
+                seconds.len() <= 10 && seconds.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        })
+    {
+        return Some(KeymakerError::RateLimited);
+    }
+    None
 }
 
 impl VaultBackend for OnePasswordBackend {
@@ -337,6 +358,32 @@ impl VaultBackend for OnePasswordBackend {
                 component: "backend:1password".into(),
                 detail: format!("1Password CLI '{bin}' not found or not executable"),
             }],
+        }
+    }
+}
+
+#[cfg(test)]
+mod cache_classifier_tests {
+    use super::*;
+
+    #[test]
+    fn only_known_rate_limit_messages_are_classified() {
+        assert!(matches!(
+            classify_read_error(b"[ERROR] 2026/12/29 08:18:07 Too many requests. Your client has been rate-limited. Try again in  seconds\n"),
+            Some(KeymakerError::RateLimited)
+        ));
+        assert!(matches!(
+            classify_read_error(
+                b"Too many requests. Your client has been rate-limited. Try again in 12 seconds"
+            ),
+            Some(KeymakerError::RateLimited)
+        ));
+        for denied in [
+            "HTTP 403 permission denied",
+            "HTTP 401 authentication failed",
+            "permission denied\nToo many requests. Your client has been rate-limited.",
+        ] {
+            assert!(classify_read_error(denied.as_bytes()).is_none());
         }
     }
 }
