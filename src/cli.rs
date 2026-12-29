@@ -40,6 +40,12 @@ pub enum Commands {
         /// Select a named vault or SSH-agent route.
         #[arg(long)]
         auth: Option<String>,
+        /// Request a remote terminal.
+        #[arg(long)]
+        tty: bool,
+        /// Forward a loopback port to a port on the SSH target.
+        #[arg(long, value_name = "LOCAL:REMOTE")]
+        local_forward: Option<String>,
         #[arg(long)]
         runtime_token: bool,
         #[arg(last = true)]

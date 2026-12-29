@@ -52,6 +52,16 @@ pub fn allow_ssh_auth_route(available: bool, vault: bool, runtime_token: bool) -
     available && (!runtime_token || vault)
 }
 
+pub fn allow_ssh_forward_ports(local: u64, remote: u64) -> bool {
+    (1..=65535).contains(&local) && (1..=65535).contains(&remote)
+}
+
+pub const MAX_SSH_ROUTE_HOPS: usize = 4;
+
+pub fn allow_ssh_route_step(length: usize, seen: bool, same_authority: bool) -> bool {
+    length < MAX_SSH_ROUTE_HOPS && !seen && same_authority
+}
+
 pub fn is_valid_profile_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     if bytes.is_empty() || bytes.len() > 48 {

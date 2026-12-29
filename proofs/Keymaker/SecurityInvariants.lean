@@ -189,6 +189,26 @@ theorem external_ssh_agent_refuses_runtime_token :
 theorem available_ssh_agent_allows_its_own_auth :
     allowSshAuthRoute true false false = true := rfl
 
+def allowSshRouteStep (length : Nat) (seen sameAuthority : Bool) : Bool :=
+  decide (length < 4) && !seen && sameAuthority
+
+theorem ssh_route_cycle_refused (length : Nat) (sameAuthority : Bool) :
+    allowSshRouteStep length true sameAuthority = false := by simp [allowSshRouteStep]
+
+theorem ssh_route_limit_refused (length : Nat) (seen sameAuthority : Bool)
+    (limit : 4 ≤ length) : allowSshRouteStep length seen sameAuthority = false := by
+  simp [allowSshRouteStep, Nat.not_lt.mpr limit]
+
+theorem ssh_route_mixed_authority_refused (length : Nat) (seen : Bool) :
+    allowSshRouteStep length seen false = false := by simp [allowSshRouteStep]
+
+def allowSshForwardPorts (localPort remotePort : Nat) : Bool :=
+  decide (1 ≤ localPort ∧ localPort ≤ 65535) &&
+    decide (1 ≤ remotePort ∧ remotePort ≤ 65535)
+
+theorem ssh_forward_excludes_port_zero (remotePort : Nat) :
+    allowSshForwardPorts 0 remotePort = false := by simp [allowSshForwardPorts]
+
 /-- 6. Weak SSH key & cipher rejection -/
 inductive SshKeyKind where
   | ed25519

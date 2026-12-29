@@ -102,6 +102,8 @@ pub struct SshTargetConfig {
     pub fixed_command: Option<String>,
     #[serde(default)]
     pub known_hosts: Option<PathBuf>,
+    #[serde(default)]
+    pub jump: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

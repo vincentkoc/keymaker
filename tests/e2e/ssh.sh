@@ -3,10 +3,27 @@ set -euo pipefail
 umask 077
 
 keymaker=${1:-target/debug/keymaker}
+sshd=(/usr/sbin/sshd)
+pam=no
+if [[ "$(uname -s)" == Linux ]]; then
+  sudo -n install -d -m 755 /run/sshd
+  sshd=(sudo -n /usr/sbin/sshd)
+  pam=yes
+fi
 work=$(mktemp -d "$HOME/keymaker-ssh.XXXXXXXX")
 server=
+jump_server=
+tunnel=
 desktop_agent=
 cleanup() {
+  if [[ -n "$tunnel" ]]; then
+    kill "$tunnel" 2>/dev/null || true
+    wait "$tunnel" 2>/dev/null || true
+  fi
+  if [[ -n "$jump_server" ]]; then
+    kill "$jump_server" 2>/dev/null || true
+    wait "$jump_server" 2>/dev/null || true
+  fi
   if [[ -n "$desktop_agent" ]]; then
     kill "$desktop_agent" 2>/dev/null || true
     wait "$desktop_agent" 2>/dev/null || true
@@ -19,7 +36,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-for key in identity host other-host; do
+for key in identity host other-host jump-identity jump-host; do
   ssh-keygen -q -t ed25519 -C fixture -N '' -f "$work/$key"
 done
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
@@ -36,10 +53,9 @@ AuthenticationMethods publickey
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 AllowUsers $(id -un)
-UsePAM yes
+UsePAM $pam
 CONF
-sudo install -d -m 755 /run/sshd
-sudo -n /usr/sbin/sshd -D -e -f "$work/sshd.conf" > "$work/sshd.log" 2>&1 &
+"${sshd[@]}" -D -e -f "$work/sshd.conf" > "$work/sshd.log" 2>&1 &
 server=$!
 for ((i=0; i<50; i++)); do
   if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
@@ -49,6 +65,32 @@ for ((i=0; i<50; i++)); do
     cat "$work/sshd.log" >&2
     exit 1
   fi
+  sleep 0.1
+done
+
+jump_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+printf '[127.0.0.1]:%s %s\n' "$jump_port" "$(cat "$work/jump-host.pub")" > "$work/jump-known-hosts"
+printf '[127.0.0.1]:%s %s\n' "$jump_port" "$(cat "$work/other-host.pub")" > "$work/wrong-jump-hosts"
+cat > "$work/jump.conf" <<CONF
+Port $jump_port
+ListenAddress 127.0.0.1
+HostKey $work/jump-host
+AuthorizedKeysFile $work/jump-identity.pub
+PidFile $work/jump.pid
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+AllowUsers $(id -un)
+AllowTcpForwarding yes
+UsePAM $pam
+CONF
+"${sshd[@]}" -D -e -f "$work/jump.conf" > "$work/jump.log" 2>&1 &
+jump_server=$!
+for ((i=0; i<50; i++)); do
+  if (exec 3<>"/dev/tcp/127.0.0.1/$jump_port") 2>/dev/null; then
+    break
+  fi
+  kill -0 "$jump_server"
   sleep 0.1
 done
 
@@ -69,6 +111,7 @@ test "$OP_SERVICE_ACCOUNT_TOKEN" = fixture-token
 printf '%s\n' "${3##*/}" >> "${0%/*}/reads"
 case "$3" in
   */private) cat "${0%/*}/identity" ;;
+  */jump) cat "${0%/*}/jump-identity" ;;
   */public) cat "${0%/*}/identity.pub" ;;
   *) exit 2 ;;
 esac
@@ -115,6 +158,35 @@ known_hosts = "$work/known_hosts"
 kind = "ssh-agent"
 socket = "$work/desktop.sock"
 public_key = "$(cat "$work/identity.pub")"
+
+[ssh_targets.via-jump]
+profile = "fixture"
+key_ref = "op://$vault/fixture/private"
+public_key = "$(cat "$work/identity.pub")"
+host = "127.0.0.1"
+user = "$(id -un)"
+port = $port
+known_hosts = "$work/known_hosts"
+jump = "jump"
+
+[ssh_targets.jump]
+profile = "fixture"
+key_ref = "op://$vault/fixture/jump"
+public_key = "$(cat "$work/jump-identity.pub")"
+host = "127.0.0.1"
+user = "$(id -un)"
+port = $jump_port
+known_hosts = "$work/jump-known-hosts"
+
+[ssh_targets.cycle]
+profile = "fixture"
+key_ref = "op://$vault/fixture/private"
+public_key = "$(cat "$work/identity.pub")"
+host = "127.0.0.1"
+user = "$(id -un)"
+port = $port
+known_hosts = "$work/known_hosts"
+jump = "cycle"
 
 [ssh_targets.wrong-identity]
 profile = "fixture"
@@ -172,6 +244,69 @@ if "$keymaker" ssh wrong-host --runtime-token -- true 2>"$work/host-refusal"; th
   exit 1
 fi
 grep -q "Host key verification failed" "$work/host-refusal"
+
+result=$("$keymaker" ssh via-jump --runtime-token -- printf via-jump-ok)
+test "$result" = via-jump-ok
+test "$(tail -n 2 "$work/reads")" = "$(printf 'private\njump')"
+
+cp "$work/jump-known-hosts" "$work/correct-jump"
+cp "$work/wrong-jump-hosts" "$work/jump-known-hosts"
+if "$keymaker" ssh via-jump --runtime-token -- true 2>"$work/jump-refusal"; then
+  echo "SSH accepted an unrecognized jump host key" >&2
+  exit 1
+fi
+grep -q "Host key verification failed" "$work/jump-refusal"
+mv "$work/correct-jump" "$work/jump-known-hosts"
+
+read_count=$(wc -l < "$work/reads")
+if "$keymaker" ssh cycle --runtime-token -- true 2>"$work/cycle-refusal"; then
+  echo "SSH accepted a cyclic jump route" >&2
+  exit 1
+fi
+grep -q "SSH jump chain must be acyclic" "$work/cycle-refusal"
+if "$keymaker" ssh fixture --runtime-token --local-forward 0:443 -- true 2>"$work/port-refusal"; then
+  echo "SSH accepted an out-of-range forwarding port" >&2
+  exit 1
+fi
+grep -q "SSH local forwarding requires" "$work/port-refusal"
+test "$(wc -l < "$work/reads")" = "$read_count"
+
+argument="one two; ' three"
+result=$("$keymaker" ssh fixture --runtime-token -- printf '<%s>' "$argument")
+test "$result" = "<$argument>"
+result=$("$keymaker" ssh fixture --runtime-token --tty -- sh -c 'test -t 0 && printf tty-ok')
+test "$result" = tty-ok
+
+if "$keymaker" ssh fixture --runtime-token --local-forward "$port:$port" -- true 2>"$work/occupied-port"; then
+  echo "SSH ignored failure to bind an occupied local port" >&2
+  exit 1
+fi
+grep -Eqi "address already in use|could not request local forwarding" "$work/occupied-port"
+
+forward_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+"$keymaker" ssh fixture --runtime-token --local-forward "$forward_port:$port" -- sleep 8 &
+tunnel=$!
+python3 - "$forward_port" <<'PYTHON'
+import socket
+import sys
+import time
+
+for _ in range(50):
+    try:
+        with socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=0.2) as sock:
+            assert sock.recv(256).startswith(b"SSH-2.0-")
+            break
+    except OSError:
+        time.sleep(0.1)
+else:
+    raise AssertionError("managed loopback forward did not become ready")
+PYTHON
+kill -TERM "$tunnel"
+status=0
+wait "$tunnel" || status=$?
+tunnel=
+test "$status" = 143
+python3 "$(dirname "$0")/ssh-pty.py" "$keymaker"
 
 socket=$("$keymaker" ssh-agent fixture --runtime-token -- sh -ec '
   ssh-add -L >/dev/null

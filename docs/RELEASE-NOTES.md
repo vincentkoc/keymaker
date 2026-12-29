@@ -8,6 +8,10 @@ would exceed the operating system's socket path limit.
 Named SSH auth routes allow the same registered target to use an existing local
 agent or an enrolled vault profile. Each route pins its public identity.
 
+Managed SSH supports remote TTY requests, loopback port forwarding, and bounded,
+pinned jump chains. Transport cleanup owns the child process group and restores
+foreground terminal state on return.
+
 # Keymaker 0.2.1
 
 This release adds opt-in caching for registered `_API_KEY` credentials from
