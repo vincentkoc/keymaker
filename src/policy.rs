@@ -62,6 +62,14 @@ pub fn allow_ssh_route_step(length: usize, seen: bool, same_authority: bool) -> 
     length < MAX_SSH_ROUTE_HOPS && !seen && same_authority
 }
 
+pub fn allow_mosh_transport(tty: bool, forwarding: bool, fixed_command: bool) -> bool {
+    !(tty || forwarding || fixed_command)
+}
+
+pub fn allow_mosh_ports(first: u64, last: u64) -> bool {
+    allow_ssh_forward_ports(first, last) && first <= last
+}
+
 pub fn is_valid_profile_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     if bytes.is_empty() || bytes.len() > 48 {

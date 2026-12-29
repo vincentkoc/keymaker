@@ -50,6 +50,15 @@ fn lean_and_rust_share_policy_cases() {
                     remote.parse().unwrap(),
                 ) == expected.parse::<bool>().unwrap()
             }
+            ["mosh-mode", tty, forwarding, fixed, expected] => {
+                let flag = |value: &str| value.parse::<bool>().unwrap();
+                keymaker::policy::allow_mosh_transport(flag(tty), flag(forwarding), flag(fixed))
+                    == flag(expected)
+            }
+            ["mosh-ports", first, last, expected] => {
+                keymaker::policy::allow_mosh_ports(first.parse().unwrap(), last.parse().unwrap())
+                    == expected.parse::<bool>().unwrap()
+            }
             ["cache-store", platform, store, expected] => {
                 keymaker::cache::store_supported(platform, store)
                     == expected.parse::<bool>().unwrap()

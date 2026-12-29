@@ -30,13 +30,21 @@ def read_until(terminal, marker):
     raise AssertionError("managed SSH PTY did not reach the expected state")
 
 
-def wait_child(child, options):
+def wait_child(child, options, terminal=None):
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline:
         pid, status = os.waitpid(child, options | os.WNOHANG)
         if pid:
             return status
-        time.sleep(0.02)
+        if terminal is not None and select.select([terminal], [], [], 0.02)[0]:
+            try:
+                os.read(terminal, 4096)
+            except OSError as error:
+                if error.errno != errno.EIO:
+                    raise
+                terminal = None
+        else:
+            time.sleep(0.02)
     raise AssertionError("managed SSH did not report its expected process state")
 
 

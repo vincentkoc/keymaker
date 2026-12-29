@@ -11,6 +11,11 @@ if [[ "$(uname -s)" == Linux ]]; then
   pam=yes
 fi
 work=$(mktemp -d "$HOME/keymaker-ssh.XXXXXXXX")
+fixture_path=/usr/bin:/bin
+if [[ "${KEYMAKER_TEST_MOSH:-0}" == 1 ]]; then
+  mosh_server=$(command -v mosh-server)
+  fixture_path="${mosh_server%/*}:$fixture_path"
+fi
 server=
 jump_server=
 tunnel=
@@ -54,6 +59,7 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 AllowUsers $(id -un)
 UsePAM $pam
+SetEnv PATH=$fixture_path
 CONF
 "${sshd[@]}" -D -e -f "$work/sshd.conf" > "$work/sshd.log" 2>&1 &
 server=$!
@@ -83,6 +89,7 @@ KbdInteractiveAuthentication no
 AllowUsers $(id -un)
 AllowTcpForwarding yes
 UsePAM $pam
+SetEnv PATH=$fixture_path
 CONF
 "${sshd[@]}" -D -e -f "$work/jump.conf" > "$work/jump.log" 2>&1 &
 jump_server=$!
@@ -319,6 +326,37 @@ socket=$("$keymaker" ssh-agent fixture --runtime-token -- sh -ec '
 ')
 test -n "$socket"
 test ! -e "$socket"
+
+if [[ "${KEYMAKER_TEST_MOSH:-0}" == 1 ]]; then
+  cp -L "$(command -v mosh)" "$work/mosh"
+  cp -L "$(command -v mosh-client)" "$work/mosh-client"
+  chmod 700 "$work/mosh" "$work/mosh-client"
+  frontend_digest=$(shasum -a 256 "$work/mosh" | awk '{print $1}')
+  client_digest=$(shasum -a 256 "$work/mosh-client" | awk '{print $1}')
+  cat >> "$KEYMAKER_CONFIG_DIR/profiles.toml" <<TOML
+
+[mosh]
+frontend = "$work/mosh"
+frontend_sha256 = "$frontend_digest"
+client = "$work/mosh-client"
+client_sha256 = "$client_digest"
+TOML
+
+  read_count=$(wc -l < "$work/reads")
+  if "$keymaker" ssh fixture --runtime-token --mosh --local-forward 8080:80 -- true 2>"$work/mosh-conflict"; then
+    echo "managed Mosh accepted TCP forwarding" >&2
+    exit 1
+  fi
+  if "$keymaker" ssh fixture --runtime-token --mosh --mosh-ports 60000:59999 -- true 2>"$work/mosh-range"; then
+    echo "managed Mosh accepted a reversed UDP range" >&2
+    exit 1
+  fi
+  grep -q "invalid managed Mosh UDP port or range" "$work/mosh-range"
+  test "$(wc -l < "$work/reads")" = "$read_count"
+
+  python3 "$(dirname "$0")/mosh-pty.py" "$keymaker" fixture
+  python3 "$(dirname "$0")/mosh-pty.py" "$keymaker" via-jump
+fi
 
 cat >> "$KEYMAKER_CONFIG_DIR/profiles.toml" <<TOML
 

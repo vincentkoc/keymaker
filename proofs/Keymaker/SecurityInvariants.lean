@@ -209,6 +209,22 @@ def allowSshForwardPorts (localPort remotePort : Nat) : Bool :=
 theorem ssh_forward_excludes_port_zero (remotePort : Nat) :
     allowSshForwardPorts 0 remotePort = false := by simp [allowSshForwardPorts]
 
+def allowMoshTransport (tty forwarding fixedCommand : Bool) : Bool :=
+  !(tty || forwarding || fixedCommand)
+
+theorem mosh_tcp_forwarding_refused (tty fixedCommand : Bool) :
+    allowMoshTransport tty true fixedCommand = false := by simp [allowMoshTransport]
+
+theorem mosh_fixed_command_refused (tty forwarding : Bool) :
+    allowMoshTransport tty forwarding true = false := by simp [allowMoshTransport]
+
+def allowMoshPorts (firstPort lastPort : Nat) : Bool :=
+  allowSshForwardPorts firstPort lastPort && decide (firstPort ≤ lastPort)
+
+theorem reversed_mosh_port_range_refused (firstPort lastPort : Nat)
+    (h : lastPort < firstPort) : allowMoshPorts firstPort lastPort = false := by
+  simp [allowMoshPorts, Nat.not_le.mpr h]
+
 /-- 6. Weak SSH key & cipher rejection -/
 inductive SshKeyKind where
   | ed25519

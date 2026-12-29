@@ -53,6 +53,16 @@ def main (args : List String) : IO Unit := do
             (expected == "true" || expected == "false") &&
               (allowSshForwardPorts l r == (expected == "true"))
           | _, _ => false
+        | ["mosh-mode", tty, forwarding, fixed, expected] =>
+          ([tty, forwarding, fixed, expected].all (fun flag => flag == "true" || flag == "false")) &&
+            (allowMoshTransport (tty == "true") (forwarding == "true") (fixed == "true") ==
+              (expected == "true"))
+        | ["mosh-ports", firstPort, lastPort, expected] =>
+          match firstPort.toNat?, lastPort.toNat? with
+          | some first, some last =>
+            (expected == "true" || expected == "false") &&
+              (allowMoshPorts first last == (expected == "true"))
+          | _, _ => false
         | ["cache-store", platform, store, expected] =>
           ((expected == "true") || (expected == "false")) &&
             (cacheStoreSupported platform store == (expected == "true"))

@@ -4,7 +4,7 @@ use crate::error::KeymakerError;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM, SIGTSTP};
 use signal_hook::iterator::Signals;
 use std::collections::BTreeMap;
-use std::io;
+use std::io::{self, IsTerminal, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
@@ -199,6 +199,13 @@ impl Drop for Terminal {
     fn drop(&mut self) {
         if unsafe { libc::tcgetpgrp(Self::FD) } == self.child {
             let _ = self.set_foreground(self.owner, Some(&self.original));
+            if io::stdout().is_terminal()
+                && std::env::var("TERM").is_ok_and(|term| !term.is_empty() && term != "dumb")
+            {
+                let _ = io::stdout()
+                    .write_all(b"\x1b[?9;1000;1001;1002;1003;1004;1005;1006;1015;1016;2004l");
+                let _ = io::stdout().flush();
+            }
         }
     }
 }

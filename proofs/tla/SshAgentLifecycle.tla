@@ -6,7 +6,7 @@ VARIABLES route, state, signer, groupOwned, releasedOwned
 vars == <<route, state, signer, groupOwned, releasedOwned>>
 Routes == {"vault", "ssh-agent"}
 
-\* One invocation. An owned process-group leader remains unreaped until cleanup.
+\* One SSH or Mosh invocation. The transport leader remains unreaped until cleanup.
 \* The model abstracts OS signals and does not cover an uncatchable process kill.
 Init ==
     /\ route = "none"
