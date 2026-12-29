@@ -570,8 +570,8 @@ fn managed_ssh_config(
         }
     }
     writeln!(config, "Host *")?;
-    for option in hardened_ssh_options_with_kex(kex).chunks_exact(2) {
-        writeln!(config, "  {}", option[1])?;
+    for [_, option] in hardened_ssh_options_with_kex(kex).as_chunks::<2>().0 {
+        writeln!(config, "  {option}")?;
     }
     for option in [
         "IdentityAgent SSH_AUTH_SOCK",
