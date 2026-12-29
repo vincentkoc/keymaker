@@ -28,6 +28,7 @@ impl Drop for OwnedChild {
 enum Event {
     Input(io::Result<()>),
     Output(io::Result<Zeroizing<Vec<u8>>>),
+    Diagnostic(Option<KeymakerError>),
 }
 
 pub fn capture(
@@ -37,6 +38,26 @@ pub fn capture(
     input: Option<&[u8]>,
     provider: &str,
     uncertain_after_launch: bool,
+) -> Result<Zeroizing<Vec<u8>>, KeymakerError> {
+    capture_classified(
+        command,
+        timeout,
+        out_limit,
+        input,
+        provider,
+        uncertain_after_launch,
+        None,
+    )
+}
+
+pub fn capture_classified(
+    command: &mut Command,
+    timeout: Duration,
+    out_limit: usize,
+    input: Option<&[u8]>,
+    provider: &str,
+    uncertain_after_launch: bool,
+    classify: Option<fn(&[u8]) -> Option<KeymakerError>>,
 ) -> Result<Zeroizing<Vec<u8>>, KeymakerError> {
     let deadline = Instant::now().checked_add(timeout).ok_or_else(|| {
         KeymakerError::Backend(format!("{provider} command deadline is out of range"))
@@ -56,7 +77,11 @@ pub fn capture(
             Stdio::null()
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(if classify.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        });
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -82,6 +107,25 @@ pub fn capture(
             })
             .map_err(|_| post_launch_error("could not start input worker"))?;
     }
+    let mut diagnostics_done = classify.is_none();
+    if let Some(classify) = classify {
+        let stderr = spawned.stderr.take().expect("piped provider stderr");
+        let send = send.clone();
+        std::thread::Builder::new()
+            .spawn(move || {
+                const MAX_DIAGNOSTIC: usize = 8 * 1024;
+                let mut bytes = Zeroizing::new(Vec::new());
+                let diagnostic = match stderr
+                    .take((MAX_DIAGNOSTIC + 1) as u64)
+                    .read_to_end(&mut bytes)
+                {
+                    Ok(n) if n <= MAX_DIAGNOSTIC => classify(&bytes),
+                    _ => None,
+                };
+                let _ = send.send(Event::Diagnostic(diagnostic));
+            })
+            .map_err(|_| post_launch_error("could not start diagnostic worker"))?;
+    }
     let stdout = spawned.stdout.take().expect("piped provider stdout");
     std::thread::Builder::new()
         .spawn(move || {
@@ -92,10 +136,15 @@ pub fn capture(
         .map_err(|_| post_launch_error("could not start output worker"))?;
 
     let mut output = None;
-    while !input_done || output.is_none() {
+    let mut diagnostic = None;
+    while !input_done || !diagnostics_done || output.is_none() {
         let remaining = deadline.saturating_duration_since(Instant::now());
         match receive.recv_timeout(remaining) {
             Ok(Event::Input(Ok(()))) => input_done = true,
+            Ok(Event::Diagnostic(result)) => {
+                diagnostic = result;
+                diagnostics_done = true;
+            }
             Ok(Event::Input(Err(_))) => return Err(post_launch_error("input transfer failed")),
             Ok(Event::Output(Ok(bytes))) if bytes.len() <= out_limit => output = Some(bytes),
             Ok(Event::Output(Ok(_))) => return Err(post_launch_error("exceeded its output limit")),
@@ -115,7 +164,7 @@ pub fn capture(
             return if status.success() {
                 Ok(output.expect("completed provider output"))
             } else {
-                Err(post_launch_error("exited non-zero"))
+                Err(diagnostic.unwrap_or_else(|| post_launch_error("exited non-zero")))
             };
         }
         let remaining = deadline.saturating_duration_since(Instant::now());

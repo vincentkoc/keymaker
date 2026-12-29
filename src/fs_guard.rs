@@ -78,6 +78,13 @@ pub fn ensure_private_dir(dir: &Path, create: bool) -> Result<(), KeymakerError>
 }
 
 pub fn read_private_file(path: &Path) -> Result<Vec<u8>, KeymakerError> {
+    let mut file = open_private_file(path)?;
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf)?;
+    Ok(buf)
+}
+
+pub(crate) fn open_private_file(path: &Path) -> Result<File, KeymakerError> {
     check_windows_profile_boundary(path)?;
     #[cfg(windows)]
     windows::check_ancestors(path)?;
@@ -93,7 +100,7 @@ pub fn read_private_file(path: &Path) -> Result<Vec<u8>, KeymakerError> {
         use std::os::unix::fs::OpenOptionsExt;
         opts.custom_flags(libc::O_NOFOLLOW);
     }
-    let mut file = opts.open(path).map_err(|e| {
+    let file = opts.open(path).map_err(|e| {
         if e.raw_os_error() == Some(libc_eloop()) {
             KeymakerError::Refusal(format!(
                 "refusing symlinked private file: {}",
@@ -135,9 +142,7 @@ pub fn read_private_file(path: &Path) -> Result<Vec<u8>, KeymakerError> {
     }
     #[cfg(windows)]
     windows::check_handle(&file)?;
-    let mut buf = Vec::new();
-    file.read_to_end(&mut buf)?;
-    Ok(buf)
+    Ok(file)
 }
 
 pub fn write_private_file_atomic(path: &Path, content: &[u8]) -> Result<(), KeymakerError> {

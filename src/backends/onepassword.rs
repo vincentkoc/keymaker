@@ -54,15 +54,36 @@ impl OnePasswordBackend {
         } else {
             process::DEFAULT_OUTPUT_LIMIT
         };
-        process::capture(
+        process::capture_classified(
             &mut cmd,
             Duration::from_secs(ctx.timeout_secs.max(1)),
             limit,
             stdin_bytes,
             "1Password CLI",
             uncertain_on_timeout,
+            args.starts_with(&["read"]).then_some(classify_read_error),
         )
     }
+}
+
+fn classify_read_error(message: &[u8]) -> Option<KeymakerError> {
+    let text = std::str::from_utf8(message).ok()?;
+    let line = text.trim();
+    let diagnostic = line
+        .strip_prefix("[ERROR] ")
+        .map_or(line, |rest| rest.splitn(3, ' ').nth(2).unwrap_or(rest));
+    let retry = diagnostic
+        .strip_prefix("Too many requests. Your client has been rate-limited. Try again in ");
+    if diagnostic == "Too many requests. Your client has been rate-limited."
+        || retry.is_some_and(|suffix| {
+            suffix.strip_suffix(" seconds").is_some_and(|seconds| {
+                seconds.len() <= 10 && seconds.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        })
+    {
+        return Some(KeymakerError::RateLimited);
+    }
+    None
 }
 
 impl VaultBackend for OnePasswordBackend {

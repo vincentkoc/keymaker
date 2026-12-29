@@ -25,6 +25,13 @@ def main (args : List String) : IO Unit := do
         | ["env", names, key, value, expectation] =>
           (expectation == "keep" || expectation == "drop") &&
             (allowEnvPair (names.splitOn ",") key value == (expectation == "keep"))
+        | ["cache", bound, age, refresh, max, limited, expected] =>
+          match age.toNat?, refresh.toNat?, max.toNat? with
+          | some a, some r, some m =>
+            ([bound, limited, expected].all (fun flag => flag == "true" || flag == "false")) &&
+              (mayServeCachedKey (bound == "true") a r m (limited == "true") ==
+                (expected == "true"))
+          | _, _, _ => false
         | ["mutation", outcome, action] =>
           match outcomeFromCase outcome, actionFromCase action with
           | some result, some expected => decide (handleMutationOutcome result = expected)

@@ -14,6 +14,43 @@ A build agent needs a staging token. Your deployment tool needs an SSH key for o
 
 Each profile lists the vaults, projects, mounts or files it can use. Giving the upstream account access to another vault doesn’t add that vault to the profile.
 
+
+## Opt-in API key cache on macOS
+
+Keymaker can cache `OPENAI_API_KEY` and `OPENAI_DAYBREAK_API_KEY` from a locally
+enrolled 1Password profile. Register both keys under `[profiles.personal.keys]`
+with their pinned `op://` references. Set the profile's `binary` to the absolute
+path of its trusted 1Password CLI. Add this table after the registered keys:
+
+```toml
+[profiles.personal.cache]
+store = "os"
+keys = ["OPENAI_API_KEY", "OPENAI_DAYBREAK_API_KEY"]
+refresh_after = "12h"
+max_age = "24h"
+```
+
+Pass each key as usual with `keymaker run personal --key NAME -- command`. A hit
+doesn't contact 1Password. After 12 hours, the next use attempts one refresh.
+A successful fetch restarts both deadlines. A recognized rate-limit error
+allows reuse before the hard expiry and suppresses another attempt for one
+minute. Other refresh failures refuse reuse. The cache checks the exact
+reference and enrolled token before each use. Ad hoc references, runtime tokens,
+and SSH operations use their own paths.
+
+`keymaker cache status personal --key NAME` reports stored timestamps without
+printing credentials. Use `keymaker cache clear personal --key NAME` after
+rotating a key or to force a fresh read.
+
+The macOS backend writes generic-password items to the default Keychain under
+the `keymaker.cache` service. The account includes the profile, key name, and a
+hash of the configuration directory to isolate separate enrollments. Keychain
+access runs without prompting. A locked or inaccessible store causes an error.
+A local system service must use its own enrolled token and a pre-provisioned,
+noninteractively accessible Keychain. Set an absolute `keychain_path` in its
+cache table and validate the actual service identity before relying on logout
+or reboot behavior. Linux and Windows currently refuse an opted-in cache.
+
 ## Install
 
 On macOS or Linux, install the binary with Homebrew:
