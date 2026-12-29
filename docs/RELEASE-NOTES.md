@@ -1,15 +1,23 @@
-## macOS API key caching
+# Keymaker 0.2.0
 
-Keymaker can cache explicitly registered example API keys in
-macOS Keychain. Successful refresh renews the cache. Recognized 1Password
-rate limiting can reuse a matching entry up to its configured expiry.
-Inspect or clear entries with `keymaker cache status` and `keymaker cache clear`.
-SSH, Linux, and Windows keep their existing credential paths.
+This release adds opt-in caching for explicitly registered example
+API keys from locally enrolled 1Password profiles. macOS uses Keychain. Linux
+uses systemd user-scoped encrypted credentials and requires a compatible
+`systemd-creds` installation and user credential service.
 
-Keymaker's first release provides native binaries for Linux x86-64 and ARM64,
-macOS Intel and Apple Silicon, and Windows x86-64. Linux downloads include
-statically linked archives and DEB/RPM packages. Checksums and a source-bound
-build manifest accompany the release.
+Successful refresh renews the cache. Recognized 1Password rate limiting can
+reuse a matching entry up to its configured expiry; other refresh failures
+refuse reuse. Inspect or clear entries with `keymaker cache status` and
+`keymaker cache clear`. An unavailable OS store refuses an opted-in request.
+SSH and runtime-token requests keep their existing credential paths.
+
+Windows credential injection remains supported, but opting into the cache is
+not yet supported. Follow [the Windows cache task](https://github.com/vincentkoc/keymaker/issues/22).
+
+Native downloads cover Linux x86-64 and ARM64, macOS Intel and Apple Silicon,
+and Windows x86-64. Linux downloads include statically linked archives and
+DEB/RPM packages. Checksums and a source-bound build manifest accompany the
+release.
 
 Keymaker passes explicitly selected credentials to a command and can start a
 temporary SSH agent. Backend tools such as `op`, `bws`, `vault`, `sops` or

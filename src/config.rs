@@ -147,12 +147,13 @@ impl KeymakerConfig {
             }
             if let Some(cache) = &p.cache {
                 if p.backend != "1password"
-                    || !matches!(cache.store.as_str(), "os" | "keychain")
+                    || !matches!(cache.store.as_str(), "os" | "keychain" | "systemd")
                     || !matches!(p.token_store.as_str(), "keychain" | "file")
                     || !p
                         .binary
                         .as_ref()
                         .is_some_and(|path| Path::new(path).is_absolute())
+                    || (cache.store == "systemd" && cache.keychain_path.is_some())
                     || cache.keys.is_empty()
                     || !cache.keys.iter().all(|key| {
                         matches!(key.as_str(), "EXAMPLE_API_KEY" | "ANOTHER_EXAMPLE_API_KEY")

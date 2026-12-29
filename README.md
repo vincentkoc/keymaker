@@ -15,7 +15,7 @@ A build agent needs a staging token. Your deployment tool needs an SSH key for o
 Each profile lists the vaults, projects, mounts or files it can use. Giving the upstream account access to another vault doesn’t add that vault to the profile.
 
 
-## Opt-in API key cache on macOS
+## Opt-in API key cache
 
 Keymaker can cache `EXAMPLE_API_KEY` and `ANOTHER_EXAMPLE_API_KEY` from a locally
 enrolled 1Password profile. Register both keys under `[profiles.personal.keys]`
@@ -49,7 +49,13 @@ access runs without prompting. A locked or inaccessible store causes an error.
 A local system service must use its own enrolled token and a pre-provisioned,
 noninteractively accessible Keychain. Set an absolute `keychain_path` in its
 cache table and validate the actual service identity before relying on logout
-or reboot behavior. Linux and Windows currently refuse an opted-in cache.
+or reboot behavior.
+
+On Linux, `store = "os"` uses the same settings with systemd user-scoped encrypted credentials. The OS must provide `/usr/bin/systemd-creds`
+and its user credential service. Use `store = "systemd"` to require that
+backend explicitly. The cache directory contains ciphertext only.
+An unavailable or denied OS store refuses the opted-in request.
+Windows currently refuses an opted-in cache.
 
 ## Install
 
@@ -65,10 +71,10 @@ Linux packages are tested on Ubuntu 22.04 and Rocky Linux 9. After downloading a
 
 ```sh
 # Ubuntu 22.04 x86-64; use arm64 instead of amd64 on ARM64.
-sudo dpkg -i ./keymaker_0.1.0_amd64.deb
+sudo dpkg -i ./keymaker_0.2.0_amd64.deb
 
 # Rocky Linux 9 x86-64; use aarch64 instead of x86_64 on ARM64.
-sudo rpm -i ./keymaker-0.1.0-1.x86_64.rpm
+sudo rpm -i ./keymaker-0.2.0-1.x86_64.rpm
 ```
 
 Backend tools such as `op`, `bws`, `vault`, `sops`, or `keepassxc-cli` are installed separately. The source-install walkthrough below works without a vault account.

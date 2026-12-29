@@ -6,7 +6,7 @@ pub mod keepass;
 pub mod onepassword;
 pub mod sops_age;
 
-mod process;
+pub(crate) mod process;
 
 use crate::config::KeymakerConfig;
 use crate::env_scrub::provider_command;

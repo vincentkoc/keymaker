@@ -13,6 +13,10 @@ fn lean_and_rust_share_policy_cases() {
                 let keep = scrub_pairs_excluding([(*key, *value)], &names).contains_key(*key);
                 matches!((*expectation, keep), ("keep", true) | ("drop", false))
             }
+            ["cache-store", platform, store, expected] => {
+                keymaker::cache::store_supported(platform, store)
+                    == expected.parse::<bool>().unwrap()
+            }
             ["cache", bound, age, refresh, max, limited, expected] => {
                 let flag = |value: &str| value.parse::<bool>().unwrap();
                 let time = |value: &str| value.parse::<u64>().unwrap();
