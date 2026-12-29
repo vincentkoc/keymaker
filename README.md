@@ -27,10 +27,10 @@ Linux packages are tested on Ubuntu 22.04 and Rocky Linux 9. After downloading a
 
 ```sh
 # Ubuntu 22.04 x86-64; use arm64 instead of amd64 on ARM64.
-sudo dpkg -i ./keymaker_0.3.0_amd64.deb
+sudo dpkg -i ./keymaker_0.3.1_amd64.deb
 
 # Rocky Linux 9 x86-64; use aarch64 instead of x86_64 on ARM64.
-sudo rpm -i ./keymaker-0.3.0-1.x86_64.rpm
+sudo rpm -i ./keymaker-0.3.1-1.x86_64.rpm
 ```
 
 </details>
@@ -154,6 +154,17 @@ For 1Password, pin the 26-character lowercase alphanumeric vault ID, not its dis
 Use `keymaker doctor` for diagnostics and `keymaker lookup --help` for metadata searches. For file storage, `keymaker provision build --store file --stdin` reads a token from a private pipe. Never put a token on the command line. If a write returns exit code `3`, check the result before retrying. Run document backups for each vault and title through a single Keymaker config directory on one host. Local processes serialize writes using that directory. Coordinate writers externally when multiple config directories or hosts share a vault and title.
 
 See the [profile fields](src/config.rs) and the [backend specification](docs/BACKEND-SPEC.md) for configuration and implementation details.
+
+## Noninteractive macOS Keychain profiles
+
+Set `keychain_noninteractive = true` alongside `token_store = "keychain"` on a
+profile used by unattended jobs. Keymaker reads the item for that profile from
+the current user's Keychain search list with interaction disabled. Establish
+access for the installed Keymaker binary in the intended execution context
+before switching the profile. An unavailable or denied item stops the request.
+Existing profiles keep their current retrieval path unless they opt in.
+`keymaker status` checks item presence without reading the token. If the
+lookup fails, `token_presence_error` contains the Keychain OSStatus.
 
 ## Opt-in API key cache
 

@@ -9,7 +9,7 @@ use keymaker::error::KeymakerError;
 use keymaker::policy::{check_ref, is_valid_env_name};
 use keymaker::ssh::{query_ssh_target, run_hardened_ssh, run_with_ephemeral_agent, SshOptions};
 use keymaker::store::{
-    has_macos_keychain_token, load_profile_token, provision_file_token, token_file_path,
+    load_profile_token, macos_keychain_token_presence, provision_file_token, token_file_path,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -35,6 +35,8 @@ struct ProfileStatus {
     vault_count: usize,
     keys: Vec<String>,
     token_present: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    token_presence_error: Option<i32>,
 }
 
 fn scan_local_ssh_config() -> Vec<CryptoFinding> {
@@ -306,14 +308,14 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
                 let offline = backend_for(&p.backend)
                     .map(|b| b.supports_offline())
                     .unwrap_or(false);
-                let present = match p.token_store.as_str() {
-                    "file" => token_file_path(&root, name).is_file(),
-                    "keychain" => has_macos_keychain_token(
+                let presence = match p.token_store.as_str() {
+                    "file" => Ok(token_file_path(&root, name).is_file()),
+                    "keychain" => macos_keychain_token_presence(
                         p.keychain_service.as_deref().unwrap_or("keymaker"),
                         name,
                     ),
-                    "none" => true,
-                    _ => false,
+                    "none" => Ok(true),
+                    _ => Ok(false),
                 };
                 profiles.insert(
                     name.clone(),
@@ -323,7 +325,8 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
                         token_store: p.token_store.clone(),
                         vault_count: p.vaults.len(),
                         keys: p.keys.keys().cloned().collect(),
-                        token_present: present,
+                        token_present: presence.unwrap_or(false),
+                        token_presence_error: presence.err(),
                     },
                 );
             }

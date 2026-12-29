@@ -2,7 +2,8 @@ use crate::crypto_policy::validate_local_ssh_pin;
 use crate::error::KeymakerError;
 use crate::fs_guard::{default_config_root, read_private_file};
 use crate::policy::{
-    allow_ssh_pin_sources, is_valid_env_name, is_valid_profile_name, ProfilePolicy,
+    allow_noninteractive_keychain, allow_ssh_pin_sources, is_valid_env_name, is_valid_profile_name,
+    ProfilePolicy,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,6 +35,8 @@ pub struct ProfileConfig {
     pub token_store: String,
     #[serde(default)]
     pub keychain_service: Option<String>,
+    #[serde(default)]
+    pub keychain_noninteractive: bool,
     #[serde(default)]
     pub runtime_env: Option<String>,
     #[serde(default)]
@@ -179,6 +182,11 @@ impl KeymakerConfig {
             if p.vaults.is_empty() || p.vaults.iter().any(|v| v.trim().is_empty()) {
                 return Err(KeymakerError::Refusal(format!(
                     "profile '{name}' must pin at least one non-empty vault"
+                )));
+            }
+            if !allow_noninteractive_keychain(&p.token_store, p.keychain_noninteractive) {
+                return Err(KeymakerError::Refusal(format!(
+                    "profile '{name}' keychain_noninteractive requires token_store = 'keychain'"
                 )));
             }
             if let Some(cache) = &p.cache {
