@@ -1,6 +1,9 @@
+use crate::crypto_policy::validate_local_ssh_pin;
 use crate::error::KeymakerError;
 use crate::fs_guard::{default_config_root, read_private_file};
-use crate::policy::{is_valid_env_name, is_valid_profile_name, ProfilePolicy};
+use crate::policy::{
+    allow_ssh_pin_sources, is_valid_env_name, is_valid_profile_name, ProfilePolicy,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -84,6 +87,8 @@ pub struct SshTargetConfig {
     pub key_ref: String,
     #[serde(default)]
     pub public_key_ref: Option<String>,
+    #[serde(default)]
+    pub public_key: Option<String>,
     pub host: String,
     #[serde(default)]
     pub user: Option<String>,
@@ -179,6 +184,15 @@ impl KeymakerConfig {
             }
         }
         for (tname, target) in &self.ssh_targets {
+            if !allow_ssh_pin_sources(target.public_key.is_some(), target.public_key_ref.is_some())
+            {
+                return Err(KeymakerError::Refusal(format!(
+                    "SSH target '{tname}' may configure only one public key source"
+                )));
+            }
+            if let Some(public_key) = &target.public_key {
+                validate_local_ssh_pin(public_key)?;
+            }
             if !self.profiles.contains_key(&target.profile) {
                 return Err(KeymakerError::Refusal(format!(
                     "ssh target '{tname}' references unknown profile '{}'",

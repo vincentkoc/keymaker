@@ -11,7 +11,7 @@ use {
     crate::config::SshTargetConfig,
     crate::crypto_policy::{hardened_ssh_options_with_kex, validate_ssh_pubkey, HARDENED_KEX},
     crate::env_scrub::clean_process_env_excluding,
-    crate::policy::check_ref,
+    crate::policy::{allow_ssh_identity, check_ref},
     crate::store::load_profile_token,
     std::collections::BTreeMap,
     std::os::unix::fs::FileTypeExt,
@@ -202,10 +202,11 @@ fn with_agent(
     if let Some(warn) = validate_ssh_pubkey(loaded)? {
         eprintln!("keymaker warning: {}", warn.detail);
     }
-    if expected_public
-        .as_ref()
-        .is_some_and(|expected| !same_public_identity(expected, loaded))
-    {
+    let expected = target
+        .public_key
+        .as_deref()
+        .or_else(|| expected_public.as_ref().map(|key| key.as_str()));
+    if !allow_ssh_identity(expected.map(|key| same_public_identity(key, loaded))) {
         return Err(KeymakerError::Refusal(
             "loaded SSH identity does not match the configured public key".into(),
         ));

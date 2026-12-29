@@ -98,6 +98,25 @@ pub fn validate_ssh_pubkey(line: &str) -> Result<Option<CryptoFinding>, Keymaker
     }
 }
 
+/// Validate an inline OpenSSH public identity before reading vault credentials.
+pub(crate) fn validate_local_ssh_pin(line: &str) -> Result<(), KeymakerError> {
+    let invalid = || KeymakerError::Refusal("invalid local SSH public key pin".into());
+    if line.contains(['\r', '\n', '\0']) {
+        return Err(invalid());
+    }
+    let mut fields = line.split_whitespace();
+    let algorithm = fields.next().ok_or_else(invalid)?;
+    let blob = fields.next().ok_or_else(invalid)?;
+    let bytes = decode_base64(blob).ok_or_else(invalid)?;
+    let mut cursor = 0;
+    if read_ssh_string(&bytes, &mut cursor).map_err(|_| invalid())? != algorithm.as_bytes()
+        || cursor == bytes.len()
+    {
+        return Err(invalid());
+    }
+    validate_ssh_pubkey(line).map(|_| ()).map_err(|_| invalid())
+}
+
 pub fn audit_ssh_config_text(path_label: &str, text: &str) -> Vec<CryptoFinding> {
     let mut findings = Vec::new();
     for (idx, raw_line) in text.lines().enumerate() {

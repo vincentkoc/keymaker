@@ -165,6 +165,18 @@ theorem verified_provision_selects_candidate (slot : TokenSlot) (candidate : Str
     atomicProvision slot candidate true = { activeToken := some candidate } := by
   rfl
 
+def allowSshPinSources (localPin referencePin : Bool) : Bool :=
+  !(localPin && referencePin)
+
+theorem conflicting_ssh_pin_sources_refused : allowSshPinSources true true = false := rfl
+
+def allowSshIdentity (pinMatches : Option Bool) : Bool :=
+  pinMatches.getD true
+
+theorem ssh_pin_mismatch_refused : allowSshIdentity (some false) = false := rfl
+
+theorem matching_ssh_pin_allows_identity : allowSshIdentity (some true) = true := rfl
+
 /-- 6. Weak SSH key & cipher rejection -/
 inductive SshKeyKind where
   | ed25519

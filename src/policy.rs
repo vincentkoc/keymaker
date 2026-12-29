@@ -37,6 +37,16 @@ pub enum NextAction {
     StopUnknownNoRetry,
 }
 
+/// A target can select one source for its expected SSH identity.
+pub fn allow_ssh_pin_sources(local: bool, reference: bool) -> bool {
+    !(local && reference)
+}
+
+/// A configured pin must match before the loaded identity can be used.
+pub fn allow_ssh_identity(pin_matches: Option<bool>) -> bool {
+    pin_matches.unwrap_or(true)
+}
+
 pub fn is_valid_profile_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     if bytes.is_empty() || bytes.len() > 48 {
