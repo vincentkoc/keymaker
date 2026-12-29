@@ -10,56 +10,6 @@ Give an AI agent the key it needs without handing it the whole vault. Inject nam
 
 **English** · [简体中文](https://github.com/vincentkoc/keymaker/blob/main/docs/i18n/README.zh-CN.md) · [日本語](https://github.com/vincentkoc/keymaker/blob/main/docs/i18n/README.ja.md) · [한국어](https://github.com/vincentkoc/keymaker/blob/main/docs/i18n/README.ko.md) · [Español](https://github.com/vincentkoc/keymaker/blob/main/docs/i18n/README.es.md) · [Français](https://github.com/vincentkoc/keymaker/blob/main/docs/i18n/README.fr.md) · [Deutsch](https://github.com/vincentkoc/keymaker/blob/main/docs/i18n/README.de.md) · [Русский](https://github.com/vincentkoc/keymaker/blob/main/docs/i18n/README.ru.md)
 
-A build agent needs a staging token. Your deployment tool needs an SSH key for one host. Keymaker is a Rust CLI that handles both: it passes named secrets to a child process or starts a temporary SSH agent for a command.
-
-Each profile lists the vaults, projects, mounts or files it can use. Giving the upstream account access to another vault doesn’t add that vault to the profile.
-
-
-## Opt-in API key cache
-
-Keymaker can cache explicitly selected API keys from a locally enrolled
-1Password profile. Register names ending in `_API_KEY` with pinned `op://`
-references. Set the profile's `binary` to the absolute path of its trusted
-1Password CLI. Example:
-
-```toml
-[profiles.personal.keys]
-EXAMPLE_API_KEY = "op://abcdefghijklmnopqrstuvwxyz/example/credential"
-
-[profiles.personal.cache]
-store = "os"
-keys = ["EXAMPLE_API_KEY"]
-refresh_after = "12h"
-max_age = "24h"
-```
-
-Pass each key as usual with `keymaker run personal --key NAME -- command`. A hit
-doesn't contact 1Password. After 12 hours, the next use attempts one refresh.
-A successful fetch restarts both deadlines. A recognized rate-limit error
-allows reuse before the hard expiry and suppresses another attempt for one
-minute. Other refresh failures refuse reuse. The cache checks the exact
-reference and enrolled token before each use. Ad hoc references, runtime tokens,
-and SSH operations use their own paths.
-
-`keymaker cache status personal --key NAME` reports stored timestamps without
-printing credentials. Use `keymaker cache clear personal --key NAME` after
-rotating a key or to force a fresh read.
-
-The macOS backend writes generic-password items to the default Keychain under
-the `keymaker.cache` service. The account includes the profile, key name, and a
-hash of the configuration directory to isolate separate enrollments. Keychain
-access runs without prompting. A locked or inaccessible store causes an error.
-A local system service must use its own enrolled token and a pre-provisioned,
-noninteractively accessible Keychain. Set an absolute `keychain_path` in its
-cache table and validate the actual service identity before relying on logout
-or reboot behavior.
-
-On Linux, `store = "os"` uses the same settings with systemd user-scoped encrypted credentials. The OS must provide `/usr/bin/systemd-creds`
-and its user credential service. Use `store = "systemd"` to require that
-backend explicitly. The cache directory contains ciphertext only.
-An unavailable or denied OS store refuses the opted-in request.
-Windows currently refuses an opted-in cache.
-
 ## Install
 
 On macOS or Linux, install the binary with Homebrew:
@@ -70,19 +20,25 @@ brew install vincentkoc/tap/keymaker
 
 You can also download a native archive from [GitHub Releases](https://github.com/vincentkoc/keymaker/releases/latest). Choose Linux x86-64 or ARM64, macOS Intel or Apple Silicon, or Windows x86-64. Check the archive against the release's `sha256sums.txt`, extract it, and put `keymaker` (or `keymaker.exe`) on your `PATH`. The release manifest records the source revision and binary hashes. macOS archives are not Developer ID signed or notarized.
 
+<details>
+<summary>Install a Linux DEB or RPM package</summary>
+
 Linux packages are tested on Ubuntu 22.04 and Rocky Linux 9. After downloading and verifying the package for your architecture, install it with:
 
 ```sh
 # Ubuntu 22.04 x86-64; use arm64 instead of amd64 on ARM64.
-sudo dpkg -i ./keymaker_0.2.0_amd64.deb
+sudo dpkg -i ./keymaker_0.2.1_amd64.deb
 
 # Rocky Linux 9 x86-64; use aarch64 instead of x86_64 on ARM64.
-sudo rpm -i ./keymaker-0.2.0-1.x86_64.rpm
+sudo rpm -i ./keymaker-0.2.1-1.x86_64.rpm
 ```
+
+</details>
 
 Backend tools such as `op`, `bws`, `vault`, `sops`, or `keepassxc-cli` are installed separately. The source-install walkthrough below works without a vault account.
 
-## Try it without a vault
+<details>
+<summary>Build from source</summary>
 
 Install from source with Git and stable Rust (Cargo). The first build downloads dependencies. Make sure Cargo’s `bin` directory is on your `PATH`.
 
@@ -92,6 +48,10 @@ cd keymaker
 cargo install --locked --path .
 keymaker --version
 ```
+
+</details>
+
+## Try it without a vault
 
 On macOS or Linux, run this block in Bash. It creates a temporary profile with one name, `BUILD_TOKEN`, then asks for `PROD_TOKEN`. You don’t need an account, a token or the 1Password CLI.
 
@@ -121,6 +81,10 @@ keymaker: refused: key 'PROD_TOKEN' is not registered in profile 'build'
 ```
 
 ## Use your own profile
+
+A build agent needs a staging token. Your deployment tool needs an SSH key for one host. Keymaker is a Rust CLI that handles both: it passes named secrets to a child process or starts a temporary SSH agent for a command.
+
+Each profile lists the vaults, projects, mounts or files it can use. Giving the upstream account access to another vault doesn’t add that vault to the profile.
 
 Keymaker reads `profiles.toml` from `~/.config/keymaker` on macOS and Linux or `%LOCALAPPDATA%\keymaker` on Windows. `KEYMAKER_CONFIG_DIR` overrides this directory. On Unix, keep the directory private (`700`) and the file readable and writable only by its owner (`600`). Store references in the file, not secret values.
 
@@ -161,6 +125,59 @@ For 1Password, pin the 26-character lowercase alphanumeric vault ID, not its dis
 Use `keymaker doctor` for diagnostics and `keymaker lookup --help` for metadata searches. For file storage, `keymaker provision build --store file --stdin` reads a token from a private pipe. Never put a token on the command line. If a write returns exit code `3`, check the result before retrying. Run document backups for each vault and title through a single Keymaker config directory on one host. Local processes serialize writes using that directory. Coordinate writers externally when multiple config directories or hosts share a vault and title.
 
 See the [profile fields](src/config.rs) and the [backend specification](docs/BACKEND-SPEC.md) for configuration and implementation details.
+
+## Opt-in API key cache
+
+On macOS and compatible Linux systems, Keymaker can keep selected 1Password
+API keys in the OS credential store to reduce vault reads.
+
+<details>
+<summary>Configure the API key cache</summary>
+
+Keymaker can cache explicitly selected API keys from a locally enrolled
+1Password profile. Register names ending in `_API_KEY` with pinned `op://`
+references. Set the profile's `binary` to the absolute path of its trusted
+1Password CLI. Example:
+
+```toml
+[profiles.personal.keys]
+EXAMPLE_API_KEY = "op://abcdefghijklmnopqrstuvwxyz/example/credential"
+
+[profiles.personal.cache]
+store = "os"
+keys = ["EXAMPLE_API_KEY"]
+refresh_after = "12h"
+max_age = "24h"
+```
+
+Pass the example key with `keymaker run personal --key EXAMPLE_API_KEY -- command`. A hit
+doesn't contact 1Password. After 12 hours, the next use attempts one refresh.
+A successful fetch restarts both deadlines. A recognized rate-limit error
+allows reuse before the hard expiry and suppresses another attempt for one
+minute. Other refresh failures refuse reuse. The cache checks the exact
+reference and enrolled token before each use. Ad hoc references, runtime tokens,
+and SSH operations use their own paths.
+
+`keymaker cache status personal --key NAME` reports stored timestamps without
+printing credentials. Use `keymaker cache clear personal --key NAME` after
+rotating a key or to force a fresh read.
+
+The macOS backend writes generic-password items to the default Keychain under
+the `keymaker.cache` service. The account includes the profile, key name, and a
+hash of the configuration directory to isolate separate enrollments. Keychain
+access runs without prompting. A locked or inaccessible store causes an error.
+A local system service must use its own enrolled token and a pre-provisioned,
+noninteractively accessible Keychain. Set an absolute `keychain_path` in its
+cache table and validate the actual service identity before relying on logout
+or reboot behavior.
+
+On Linux, `store = "os"` uses the same settings with systemd user-scoped encrypted credentials. The OS must provide `/usr/bin/systemd-creds`
+and its user credential service. Use `store = "systemd"` to require that
+backend explicitly. The cache directory contains ciphertext only.
+An unavailable or denied OS store refuses the opted-in request.
+Windows currently refuses an opted-in cache.
+
+</details>
 
 ## Verification
 

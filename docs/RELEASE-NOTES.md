@@ -1,4 +1,4 @@
-# Keymaker 0.2.0
+# Keymaker 0.2.1
 
 This release adds opt-in caching for registered `_API_KEY` credentials from
 locally enrolled 1Password profiles. macOS uses Keychain. Linux
