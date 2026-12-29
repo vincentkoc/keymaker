@@ -31,6 +31,8 @@ enum Event {
     Diagnostic(Option<KeymakerError>),
 }
 
+type DiagnosticClassifier = fn(&[u8]) -> Option<KeymakerError>;
+
 pub fn capture(
     command: &mut Command,
     timeout: Duration,
@@ -57,7 +59,7 @@ pub fn capture_classified(
     input: Option<&[u8]>,
     provider: &str,
     uncertain_after_launch: bool,
-    classify: Option<fn(&[u8]) -> Option<KeymakerError>>,
+    classify: Option<DiagnosticClassifier>,
 ) -> Result<Zeroizing<Vec<u8>>, KeymakerError> {
     let deadline = Instant::now().checked_add(timeout).ok_or_else(|| {
         KeymakerError::Backend(format!("{provider} command deadline is out of range"))
