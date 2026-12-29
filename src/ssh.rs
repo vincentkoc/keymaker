@@ -1,5 +1,10 @@
 //! Composable ephemeral TTL ssh-agent runner (`ssh-agent` for ssh/mosh/rsync/git) and hardened `ssh` wrapper.
 
+#[cfg(unix)]
+mod route;
+#[cfg(unix)]
+mod session;
+
 use crate::config::KeymakerConfig;
 use crate::error::KeymakerError;
 use serde::Serialize;
@@ -7,14 +12,15 @@ use std::path::Path;
 
 #[cfg(unix)]
 use {
-    crate::backends::{backend_for, process, BackendContext},
-    crate::config::{SshAuthConfig, SshTargetConfig},
+    crate::backends::{backend_for, process, BackendContext, VaultBackend},
+    crate::config::SshTargetConfig,
     crate::crypto_policy::{hardened_ssh_options_with_kex, validate_ssh_pubkey, HARDENED_KEX},
     crate::env_scrub::{clean_process_env_excluding, provider_command},
-    crate::policy::{allow_ssh_auth_route, allow_ssh_identity, check_ref},
+    crate::policy::{allow_ssh_forward_ports, allow_ssh_identity, check_ref, SecretRef},
     crate::store::load_profile_token,
+    route::{Auth, Route, VaultSshAuth},
     std::collections::BTreeMap,
-    std::os::unix::fs::{FileTypeExt, MetadataExt},
+    std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
     std::path::PathBuf,
     std::process::{Child, Command, Stdio},
     std::time::{Duration, Instant},
@@ -61,6 +67,7 @@ impl ScopedAgent {
     fn start(ctx: &BackendContext, ttl_seconds: u32) -> Result<Self, KeymakerError> {
         let dir = tempfile::Builder::new()
             .prefix("keymaker-agent-")
+            .permissions(std::fs::Permissions::from_mode(0o700))
             .tempdir()?;
         let socket = dir.path().join("agent.sock");
         let agent = std::env::var("KEYMAKER_SSH_AGENT_BIN").unwrap_or_else(|_| "ssh-agent".into());
@@ -124,44 +131,27 @@ fn same_public_identity(left: &str, right: &str) -> bool {
 }
 
 #[cfg(unix)]
-struct VaultSshAuth<'a> {
-    profile: &'a str,
-    key_ref: &'a str,
-    public_key: Option<&'a str>,
-    public_key_ref: Option<&'a str>,
-}
-
-#[cfg(unix)]
-fn legacy_vault_auth(target: &SshTargetConfig) -> Result<VaultSshAuth<'_>, KeymakerError> {
-    let (Some(profile), Some(key_ref)) = (target.profile.as_deref(), target.key_ref.as_deref())
-    else {
-        return Err(KeymakerError::Refusal(
-            "select a named SSH auth route with --auth".into(),
-        ));
-    };
-    Ok(VaultSshAuth {
-        profile,
-        key_ref,
-        public_key: target.public_key.as_deref(),
-        public_key_ref: target.public_key_ref.as_deref(),
-    })
-}
-
-#[cfg(unix)]
 fn with_agent(
     root: &Path,
     cfg: &KeymakerConfig,
-    target: &SshTargetConfig,
-    auth: VaultSshAuth<'_>,
+    ttl_seconds: u32,
+    auths: &[VaultSshAuth<'_>],
     use_runtime_env: bool,
-    run: impl FnOnce(&Path, &str, BTreeMap<String, String>) -> Result<i32, KeymakerError>,
+    run: impl FnOnce(&Path, &[&str], BTreeMap<String, String>) -> Result<i32, KeymakerError>,
 ) -> Result<i32, KeymakerError> {
-    let profile = cfg.get_profile(auth.profile)?;
+    let first = auths.first().expect("managed SSH route has a destination");
+    let profile = cfg.get_profile(first.profile)?;
     let backend = backend_for(&profile.backend)?;
     let policy = profile.policy(backend.scheme());
-    let key_ref = backend.parse_ref(auth.key_ref)?;
-    check_ref(&policy, &key_ref)?;
-    let public_ref = auth
+    let references: Vec<SecretRef> = auths
+        .iter()
+        .map(|auth| {
+            let reference = backend.parse_ref(auth.key_ref)?;
+            check_ref(&policy, &reference)?;
+            Ok::<_, KeymakerError>(reference)
+        })
+        .collect::<Result<_, _>>()?;
+    let public_reference = first
         .public_key_ref
         .map(|raw| {
             let reference = backend.parse_ref(raw)?;
@@ -169,73 +159,129 @@ fn with_agent(
             Ok::<_, KeymakerError>(reference)
         })
         .transpose()?;
-    let token = load_profile_token(root, auth.profile, profile, use_runtime_env)?;
-    let ctx = BackendContext::new(auth.profile.to_owned(), token, profile.binary.clone(), 45)
+    let token = load_profile_token(root, first.profile, profile, use_runtime_env)?;
+    let ctx = BackendContext::new(first.profile.to_owned(), token, profile.binary.clone(), 45)
         .with_bootstrap_names(cfg);
-    let expected_public = public_ref
+    let public_from_vault = public_reference
         .as_ref()
         .map(|reference| backend.resolve(&ctx, reference))
         .transpose()?;
-    if let Some(expected) = &expected_public {
-        validate_ssh_pubkey(expected)?;
+    if let Some(public_key) = &public_from_vault {
+        validate_ssh_pubkey(public_key)?;
     }
-    let key = backend.resolve(&ctx, &key_ref)?;
+
+    let agent = ScopedAgent::start(&ctx, ttl_seconds)?;
+    let add = std::env::var("KEYMAKER_SSH_ADD_BIN").unwrap_or_else(|_| "ssh-add".into());
+    let mut identities: BTreeMap<&str, String> = BTreeMap::new();
+    for (auth, reference) in auths.iter().zip(&references) {
+        let expected = auth
+            .public_key
+            .or_else(|| public_from_vault.as_ref().map(|key| key.as_str()));
+        if let Some(loaded) = identities.get(reference.raw.as_str()) {
+            check_loaded_identity(expected, loaded)?;
+            continue;
+        }
+        load_agent_key(backend.as_ref(), &ctx, &agent, &add, reference)?;
+        let loaded = agent_identities(&ctx, &agent, &add)?;
+        if loaded.len() != identities.len() + 1
+            || identities.values().any(|previous| {
+                !loaded
+                    .iter()
+                    .any(|line| same_public_identity(previous, line))
+            })
+        {
+            return Err(KeymakerError::Refusal(
+                "scoped ssh-agent contains an unexpected identity set".into(),
+            ));
+        }
+        let mut added = loaded.into_iter().filter(|line| {
+            !identities
+                .values()
+                .any(|previous| same_public_identity(previous, line))
+        });
+        let identity = added
+            .next()
+            .filter(|_| added.next().is_none())
+            .ok_or_else(|| {
+                KeymakerError::Refusal("scoped ssh-agent must load exactly one new identity".into())
+            })?;
+        if let Some(warn) = validate_ssh_pubkey(&identity)? {
+            eprintln!("keymaker warning: {}", warn.detail);
+        }
+        check_loaded_identity(expected, &identity)?;
+        identities.insert(reference.raw.as_str(), identity);
+    }
+
+    drop(ctx);
+    let mut env = ssh_agent_env(cfg, &agent.socket())?;
+    env.insert("SSH_AGENT_PID".into(), agent.child.id().to_string());
+    let pins = references
+        .iter()
+        .map(|reference| identities[reference.raw.as_str()].as_str())
+        .collect::<Vec<_>>();
+    run(agent.dir.path(), &pins, env)
+}
+
+#[cfg(unix)]
+fn check_loaded_identity(expected: Option<&str>, loaded: &str) -> Result<(), KeymakerError> {
+    if !allow_ssh_identity(expected.map(|key| same_public_identity(key, loaded))) {
+        return Err(KeymakerError::Refusal(
+            "loaded SSH identity does not match the configured public key".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn agent_identities(
+    ctx: &BackendContext,
+    agent: &ScopedAgent,
+    add: &str,
+) -> Result<Vec<String>, KeymakerError> {
+    let output = ctx.read_command(
+        ctx.command(add)
+            .arg("-L")
+            .env("SSH_AUTH_SOCK", agent.socket()),
+        "ssh-add identity query",
+        None,
+    )?;
+    let identities = std::str::from_utf8(&output).map_err(|_| {
+        KeymakerError::Refusal("ssh-agent returned an invalid public identity".into())
+    })?;
+    Ok(identities
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+#[cfg(unix)]
+fn load_agent_key(
+    backend: &dyn VaultBackend,
+    ctx: &BackendContext,
+    agent: &ScopedAgent,
+    add: &str,
+    reference: &SecretRef,
+) -> Result<(), KeymakerError> {
+    let key = backend.resolve(ctx, reference)?;
     if key.trim().is_empty() {
         return Err(KeymakerError::Refusal(
             "resolved SSH private key is empty".into(),
         ));
     }
-
-    let agent = ScopedAgent::start(&ctx, target.ttl_seconds)?;
-    let add = std::env::var("KEYMAKER_SSH_ADD_BIN").unwrap_or_else(|_| "ssh-add".into());
     let mut input = Zeroizing::new(key.as_bytes().to_vec());
     if !input.ends_with(b"\n") {
         input.push(b'\n');
     }
     ctx.read_command(
-        ctx.command(&add)
+        ctx.command(add)
             .arg("-")
             .env("SSH_AUTH_SOCK", agent.socket())
             .env("SSH_ASKPASS_REQUIRE", "never"),
         "ssh-add",
         Some(&input),
     )?;
-
-    let identities = ctx.read_command(
-        ctx.command(&add)
-            .arg("-L")
-            .env("SSH_AUTH_SOCK", agent.socket()),
-        "ssh-add identity query",
-        None,
-    )?;
-    let identities = std::str::from_utf8(&identities).map_err(|_| {
-        KeymakerError::Refusal("ssh-agent returned an invalid public identity".into())
-    })?;
-    let mut lines = identities.lines().filter(|line| !line.trim().is_empty());
-    let loaded = lines
-        .next()
-        .filter(|_| lines.next().is_none())
-        .ok_or_else(|| {
-            KeymakerError::Refusal("scoped ssh-agent must contain exactly one identity".into())
-        })?;
-    if let Some(warn) = validate_ssh_pubkey(loaded)? {
-        eprintln!("keymaker warning: {}", warn.detail);
-    }
-    let expected = auth
-        .public_key
-        .or_else(|| expected_public.as_ref().map(|key| key.as_str()));
-    if !allow_ssh_identity(expected.map(|key| same_public_identity(key, loaded))) {
-        return Err(KeymakerError::Refusal(
-            "loaded SSH identity does not match the configured public key".into(),
-        ));
-    }
-
-    drop(input);
-    drop(key);
-    drop(ctx);
-    let mut env = ssh_agent_env(cfg, &agent.socket())?;
-    env.insert("SSH_AGENT_PID".into(), agent.child.id().to_string());
-    run(agent.dir.path(), loaded, env)
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -279,11 +325,40 @@ pub fn run_with_ephemeral_agent(
     with_agent(
         root,
         cfg,
-        target,
-        legacy_vault_auth(target)?,
+        target.ttl_seconds,
+        &[route::legacy_vault_auth(target)?],
         use_runtime_env,
         |_, _, env| run_command(Command::new(program).args(args), env),
     )
+}
+
+#[derive(Clone, Copy)]
+pub struct SshOptions<'a> {
+    pub auth: Option<&'a str>,
+    pub runtime_token: bool,
+    pub tty: bool,
+    pub local_forward: Option<&'a str>,
+}
+
+#[cfg(unix)]
+fn parse_local_forward(value: &str) -> Result<(u64, u64), KeymakerError> {
+    value
+        .split_once(':')
+        .and_then(|(local, remote)| Some((local.parse().ok()?, remote.parse().ok()?)))
+        .filter(|(local, remote)| allow_ssh_forward_ports(*local, *remote))
+        .ok_or_else(|| {
+            KeymakerError::Refusal(
+                "SSH local forwarding requires LOCAL:REMOTE ports in 1..=65535".into(),
+            )
+        })
+}
+
+#[cfg(unix)]
+fn remote_shell_command(args: &[String]) -> String {
+    args.iter()
+        .map(|arg| format!("'{}'", arg.replace(char::from(39), "'\\''")))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(unix)]
@@ -291,58 +366,48 @@ pub fn run_hardened_ssh(
     root: &Path,
     cfg: &KeymakerConfig,
     target_name: &str,
-    auth_name: Option<&str>,
-    use_runtime_env: bool,
+    options: SshOptions<'_>,
     remote_cmd: &[String],
 ) -> Result<i32, KeymakerError> {
-    let target = resolve_target(cfg, target_name)?;
+    let route = Route::resolve(cfg, target_name, options)?;
+    let target = route.hops[0].target;
     if target.fixed_command.is_some() && !remote_cmd.is_empty() {
         return Err(KeymakerError::Refusal(
             "target enforces a fixed_command; command override is refused".into(),
         ));
     }
-    let run = |directory: &Path, public_key: &str, env| {
-        run_ssh_transport(cfg, target, directory, public_key, remote_cmd, env)
+    let transport = SshTransport {
+        local_forward: options.local_forward.map(parse_local_forward).transpose()?,
+        route,
+        tty: options.tty,
+        remote_cmd,
     };
-    let Some(name) = auth_name else {
-        return with_agent(
-            root,
-            cfg,
-            target,
-            legacy_vault_auth(target)?,
-            use_runtime_env,
-            run,
-        );
+    let mut signals = session::watch()?;
+    let mut run = |directory: &Path, public_keys: &[&str], env| {
+        run_ssh_transport(cfg, &transport, directory, public_keys, env, &mut signals)
     };
-    let auth = target.auth.get(name);
-    if !allow_ssh_auth_route(
-        auth.is_some(),
-        matches!(auth, Some(SshAuthConfig::Vault { .. })),
-        use_runtime_env,
-    ) {
-        return Err(KeymakerError::Refusal(
-            "selected SSH auth route is unavailable or does not accept runtime tokens".into(),
-        ));
-    }
-    match auth.expect("admitted SSH auth route exists") {
-        SshAuthConfig::Vault {
-            profile,
-            key_ref,
-            public_key,
-        } => with_agent(
-            root,
-            cfg,
-            target,
-            VaultSshAuth {
-                profile,
-                key_ref,
-                public_key: Some(public_key),
-                public_key_ref: None,
-            },
-            use_runtime_env,
-            run,
-        ),
-        SshAuthConfig::SshAgent { socket, public_key } => {
+
+    match transport.route.hops[0].auth {
+        Auth::Vault(_) => {
+            let vaults = transport
+                .route
+                .hops
+                .iter()
+                .map(|hop| match hop.auth {
+                    Auth::Vault(vault) => vault,
+                    Auth::Agent { .. } => unreachable!("route authority was validated"),
+                })
+                .collect::<Vec<_>>();
+            let ttl = transport
+                .route
+                .hops
+                .iter()
+                .map(|hop| hop.target.ttl_seconds)
+                .min()
+                .expect("managed route has a destination");
+            with_agent(root, cfg, ttl, &vaults, options.runtime_token, run)
+        }
+        Auth::Agent { socket, .. } => {
             if !std::fs::symlink_metadata(socket).is_ok_and(|metadata| {
                 metadata.file_type().is_socket() && metadata.uid() == unsafe { libc::geteuid() }
             }) {
@@ -350,87 +415,158 @@ pub fn run_hardened_ssh(
                     "configured SSH agent socket is unavailable to this user".into(),
                 ));
             }
-            let directory = tempfile::tempdir()?;
-            run(directory.path(), public_key, ssh_agent_env(cfg, socket)?)
+            let identities = transport
+                .route
+                .hops
+                .iter()
+                .map(|hop| match hop.auth {
+                    Auth::Agent { public_key, .. } => public_key,
+                    Auth::Vault(_) => unreachable!("route authority was validated"),
+                })
+                .collect::<Vec<_>>();
+            let directory = tempfile::Builder::new()
+                .permissions(std::fs::Permissions::from_mode(0o700))
+                .tempdir()?;
+            run(directory.path(), &identities, ssh_agent_env(cfg, socket)?)
         }
     }
 }
 
 #[cfg(unix)]
+struct SshTransport<'a> {
+    route: Route<'a>,
+    local_forward: Option<(u64, u64)>,
+    tty: bool,
+    remote_cmd: &'a [String],
+}
+
+#[cfg(unix)]
 fn run_ssh_transport(
     cfg: &KeymakerConfig,
-    target: &SshTargetConfig,
+    transport: &SshTransport<'_>,
     directory: &Path,
-    identity: &str,
-    remote_cmd: &[String],
+    identities: &[&str],
     env: BTreeMap<String, String>,
+    signals: &mut signal_hook::iterator::Signals,
 ) -> Result<i32, KeymakerError> {
     let ssh_bin = std::env::var("KEYMAKER_SSH_BIN").unwrap_or_else(|_| "ssh".into());
-    let dest = match &target.user {
-        Some(user) => format!("{user}@{}", target.host),
-        None => target.host.clone(),
-    };
-    let supported_kex = process::capture(
-        provider_command(&ssh_bin, &cfg.bootstrap_env_names()).args(["-Q", "kex"]),
+    let kex = managed_ssh_kex(cfg, &ssh_bin)?;
+    let config = managed_ssh_config(&transport.route, directory, identities, &kex)?;
+    let mut cmd = Command::new(ssh_bin);
+    cmd.arg("-F").arg(config);
+    if transport.tty {
+        cmd.arg("-tt");
+    }
+    if let Some((local, remote)) = transport.local_forward {
+        cmd.args(["-o", "ExitOnForwardFailure=yes", "-L"])
+            .arg(format!("127.0.0.1:{local}:localhost:{remote}"));
+    }
+    cmd.args(["--", "keymaker-hop-0"]);
+    if let Some(fixed) = &transport.route.hops[0].target.fixed_command {
+        cmd.arg(fixed);
+    } else if !transport.remote_cmd.is_empty() {
+        cmd.arg(remote_shell_command(transport.remote_cmd));
+    }
+    session::run(&mut cmd, env, signals)
+}
+
+#[cfg(unix)]
+fn managed_ssh_kex(cfg: &KeymakerConfig, ssh_bin: &str) -> Result<String, KeymakerError> {
+    let algorithms = process::capture(
+        provider_command(ssh_bin, &cfg.bootstrap_env_names()).args(["-Q", "kex"]),
         Duration::from_secs(45),
         process::DEFAULT_OUTPUT_LIMIT,
         None,
         "OpenSSH algorithm query",
         false,
     )?;
-    let supported_kex = std::str::from_utf8(&supported_kex)
+    let algorithms = std::str::from_utf8(&algorithms)
         .map_err(|_| KeymakerError::Backend("OpenSSH returned invalid algorithm names".into()))?;
-    let kex = HARDENED_KEX
+    let approved = HARDENED_KEX
         .split(',')
-        .filter(|candidate| {
-            supported_kex
-                .lines()
-                .any(|supported| supported == *candidate)
-        })
+        .filter(|candidate| algorithms.lines().any(|algorithm| algorithm == *candidate))
         .collect::<Vec<_>>()
         .join(",");
-    if kex.is_empty() {
+    if approved.is_empty() {
         return Err(KeymakerError::Refusal(
             "OpenSSH supports none of the approved key exchange algorithms".into(),
         ));
     }
-    let public_file = directory.join("identity.pub");
-    std::fs::write(&public_file, format!("{identity}\n"))?;
-    let mut cmd = Command::new(ssh_bin);
-    cmd.args(["-F", "/dev/null"])
-        .args(hardened_ssh_options_with_kex(&kex))
-        .args([
-            "-o",
-            "IdentityAgent=SSH_AUTH_SOCK",
-            "-o",
-            "ForwardAgent=no",
-            "-o",
-            "PreferredAuthentications=publickey",
-        ])
-        .arg("-i")
-        .arg(public_file);
-    if let Some(port) = target.port {
-        cmd.args(["-p", &port.to_string()]);
+    Ok(approved)
+}
+
+#[cfg(unix)]
+fn managed_ssh_config(
+    route: &Route<'_>,
+    directory: &Path,
+    identities: &[&str],
+    kex: &str,
+) -> Result<PathBuf, KeymakerError> {
+    use std::io::{BufWriter, Write};
+    let path = directory.join("ssh-config");
+    let mut config = BufWriter::new(std::fs::File::create_new(&path)?);
+    for (index, (hop, identity)) in route.hops.iter().zip(identities).enumerate() {
+        let public = directory.join(format!("identity-{index}.pub"));
+        let key = identity
+            .split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ");
+        std::fs::write(&public, format!("{key}\n"))?;
+        writeln!(config, "Host keymaker-hop-{index}")?;
+        writeln!(config, "  HostName {}", hop.target.host)?;
+        writeln!(config, "  IdentityFile {}", ssh_config_path(&public)?)?;
+        if let Some(user) = &hop.target.user {
+            writeln!(config, "  User {user}")?;
+        }
+        if let Some(port) = hop.target.port {
+            writeln!(config, "  Port {port}")?;
+        }
+        if let Some(hosts) = &hop.known_hosts {
+            let file = directory.join(format!("known-hosts-{index}"));
+            std::fs::write(&file, hosts)?;
+            writeln!(config, "  UserKnownHostsFile {}", ssh_config_path(&file)?)?;
+            writeln!(config, "  GlobalKnownHostsFile none")?;
+        }
+        if index + 1 < route.hops.len() {
+            writeln!(config, "  ProxyJump keymaker-hop-{}", index + 1)?;
+        }
     }
-    if let Some(path) = &target.known_hosts {
-        let path = path
-            .to_str()
-            .filter(|path| !path.is_empty() && !path.contains(['\r', '\n', '\0', '"', '%', '\\']))
-            .ok_or_else(|| KeymakerError::Refusal("invalid SSH known_hosts path".into()))?;
-        cmd.args([
-            "-o",
-            &format!("UserKnownHostsFile=\"{path}\""),
-            "-o",
-            "GlobalKnownHostsFile=none",
-        ]);
+    writeln!(config, "Host *")?;
+    for option in hardened_ssh_options_with_kex(kex).chunks_exact(2) {
+        writeln!(config, "  {}", option[1])?;
     }
-    cmd.arg("--").arg(dest);
-    if let Some(fixed) = &target.fixed_command {
-        cmd.arg(fixed);
-    } else {
-        cmd.args(remote_cmd);
+    for option in [
+        "IdentityAgent SSH_AUTH_SOCK",
+        "ForwardAgent no",
+        "PreferredAuthentications publickey",
+        "UpdateHostKeys no",
+        "AddKeysToAgent no",
+        "ControlMaster no",
+        "ControlPath none",
+        "ControlPersist no",
+        "ForkAfterAuthentication no",
+        "PermitLocalCommand no",
+        "ServerAliveInterval 15",
+        "ServerAliveCountMax 3",
+        "ConnectTimeout 15",
+    ] {
+        writeln!(config, "  {option}")?;
     }
-    run_command(&mut cmd, env)
+    config.flush()?;
+    Ok(path)
+}
+
+#[cfg(unix)]
+fn ssh_config_path(path: &Path) -> Result<String, KeymakerError> {
+    path.to_str()
+        .filter(|name| {
+            !name
+                .chars()
+                .any(|ch| ch.is_control() || matches!(ch, '"' | '%' | '\\'))
+        })
+        .map(|name| format!("\"{name}\""))
+        .ok_or_else(|| KeymakerError::Refusal("invalid managed SSH path".into()))
 }
 
 #[cfg(not(unix))]
@@ -451,9 +587,8 @@ pub fn run_hardened_ssh(
     root: &Path,
     cfg: &KeymakerConfig,
     target: &str,
-    _auth: Option<&str>,
-    runtime: bool,
+    options: SshOptions<'_>,
     cmd: &[String],
 ) -> Result<i32, KeymakerError> {
-    run_with_ephemeral_agent(root, cfg, target, runtime, cmd)
+    run_with_ephemeral_agent(root, cfg, target, options.runtime_token, cmd)
 }

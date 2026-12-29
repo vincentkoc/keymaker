@@ -38,3 +38,11 @@ ssh-auth	true	false	true	false
 ssh-auth	true	false	false	true
 ssh-auth	true	true	true	true
 ssh-auth	true	true	false	true
+ssh-route	0	false	true	true
+ssh-route	3	false	true	true
+ssh-route	4	false	true	false
+ssh-route	2	true	true	false
+ssh-route	2	false	false	false
+ssh-forward	1	65535	true
+ssh-forward	0	442	false
+ssh-forward	442	65536	false

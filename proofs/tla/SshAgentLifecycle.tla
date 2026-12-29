@@ -1,17 +1,18 @@
 ------------------------- MODULE SshAgentLifecycle -------------------------
 EXTENDS TLC
 
-VARIABLES route, state, signer, releasedOwned
+VARIABLES route, state, signer, groupOwned, releasedOwned
 
-vars == <<route, state, signer, releasedOwned>>
+vars == <<route, state, signer, groupOwned, releasedOwned>>
 Routes == {"vault", "ssh-agent"}
 
-\* One invocation, through resolution, transport, and normal return.
-\* Process interruption and terminal ownership are outside this model.
+\* One invocation. An owned process-group leader remains unreaped until cleanup.
+\* The model abstracts OS signals and does not cover an uncatchable process kill.
 Init ==
     /\ route = "none"
     /\ state = "selecting"
     /\ signer = "none"
+    /\ groupOwned = FALSE
     /\ releasedOwned = FALSE
 
 Resolve(selected, available, runtimeToken) ==
@@ -22,21 +23,38 @@ Resolve(selected, available, runtimeToken) ==
             /\ signer' = IF selected = "vault" THEN "owned" ELSE "borrowed"
        ELSE /\ state' = "refused"
             /\ signer' = "none"
-    /\ UNCHANGED releasedOwned
+    /\ UNCHANGED <<groupOwned, releasedOwned>>
 
 Start ==
     /\ state = "ready"
     /\ state' = "running"
+    /\ groupOwned' = TRUE
     /\ UNCHANGED <<route, signer, releasedOwned>>
 
+Suspend ==
+    /\ state = "running"
+    /\ state' = "paused"
+    /\ UNCHANGED <<route, signer, groupOwned, releasedOwned>>
+
+Resume ==
+    /\ state = "paused"
+    /\ state' = "running"
+    /\ UNCHANGED <<route, signer, groupOwned, releasedOwned>>
+
+Interrupt ==
+    /\ state \in {"running", "paused"}
+    /\ state' = "closing"
+    /\ UNCHANGED <<route, signer, groupOwned, releasedOwned>>
+
 Close ==
-    /\ state \in {"ready", "running"}
+    /\ state \in {"ready", "running", "paused", "closing"}
     /\ releasedOwned' = (signer = "owned")
     /\ signer' = "none"
+    /\ groupOwned' = FALSE
     /\ state' = "closed"
     /\ UNCHANGED route
 
-Next == Start \/ Close \/
+Next == Start \/ Suspend \/ Resume \/ Interrupt \/ Close \/
     (\E selected \in Routes, available \in BOOLEAN, runtimeToken \in BOOLEAN :
         Resolve(selected, available, runtimeToken))
 
@@ -44,8 +62,9 @@ Spec == Init /\ [][Next]_vars
 
 TypeOK ==
     /\ route \in Routes \cup {"none"}
-    /\ state \in {"selecting", "ready", "running", "refused", "closed"}
+    /\ state \in {"selecting", "ready", "running", "paused", "closing", "refused", "closed"}
     /\ signer \in {"owned", "borrowed", "none"}
+    /\ groupOwned \in BOOLEAN
     /\ releasedOwned \in BOOLEAN
 
 Ownership ==
@@ -54,7 +73,8 @@ Ownership ==
     /\ (releasedOwned => route = "vault" /\ state = "closed")
 
 TransportRequiresSigner ==
-    state = "running" => signer # "none"
+    /\ (groupOwned <=> state \in {"running", "paused", "closing"})
+    /\ (groupOwned => signer # "none")
 
 SelectedRouteStaysSelected == [][route # "none" => route' = route]_vars
 =============================================================================

@@ -36,6 +36,20 @@ fn lean_and_rust_share_policy_cases() {
                 keymaker::policy::allow_ssh_auth_route(flag(available), flag(vault), flag(runtime))
                     == flag(expected)
             }
+            ["ssh-route", length, seen, same_authority, expected] => {
+                let flag = |value: &str| value.parse::<bool>().unwrap();
+                keymaker::policy::allow_ssh_route_step(
+                    length.parse().unwrap(),
+                    flag(seen),
+                    flag(same_authority),
+                ) == flag(expected)
+            }
+            ["ssh-forward", local, remote, expected] => {
+                keymaker::policy::allow_ssh_forward_ports(
+                    local.parse().unwrap(),
+                    remote.parse().unwrap(),
+                ) == expected.parse::<bool>().unwrap()
+            }
             ["cache-store", platform, store, expected] => {
                 keymaker::cache::store_supported(platform, store)
                     == expected.parse::<bool>().unwrap()

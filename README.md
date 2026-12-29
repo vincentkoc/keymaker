@@ -125,6 +125,11 @@ keymaker ssh builder --auth automation -- uname -a
 Here `desktop` and `automation` are names from `[ssh_targets.builder.auth]`.
 Keymaker selects the requested route and reports an error if it is unavailable.
 
+Managed SSH accepts `--tty` and `--local-forward LOCAL:REMOTE`. Local forwards
+bind to loopback and fail if their listener cannot start. Set `jump` on a target
+to the name of another registered target. Every hop must pin its public identity
+and known-hosts file. A route has up to four hops under one auth authority.
+
 ## Backends
 
 | Backend | Reference | Offline |

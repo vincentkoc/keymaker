@@ -7,7 +7,7 @@ use keymaker::crypto_policy::{audit_ssh_config_text, CryptoFinding};
 use keymaker::env_scrub::clean_process_env_excluding;
 use keymaker::error::KeymakerError;
 use keymaker::policy::{check_ref, is_valid_env_name};
-use keymaker::ssh::{query_ssh_target, run_hardened_ssh, run_with_ephemeral_agent};
+use keymaker::ssh::{query_ssh_target, run_hardened_ssh, run_with_ephemeral_agent, SshOptions};
 use keymaker::store::{
     has_macos_keychain_token, load_profile_token, provision_file_token, token_file_path,
 };
@@ -143,9 +143,22 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
         Commands::Ssh {
             target,
             auth,
+            tty,
+            local_forward,
             runtime_token,
             cmd,
-        } => run_hardened_ssh(&root, &cfg, &target, auth.as_deref(), runtime_token, &cmd),
+        } => run_hardened_ssh(
+            &root,
+            &cfg,
+            &target,
+            SshOptions {
+                auth: auth.as_deref(),
+                runtime_token,
+                tty,
+                local_forward: local_forward.as_deref(),
+            },
+            &cmd,
+        ),
         Commands::SshTarget { target } => {
             let out = query_ssh_target(&cfg, &target);
             println!("{}", serde_json::to_string_pretty(&out).unwrap());

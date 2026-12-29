@@ -41,6 +41,18 @@ def main (args : List String) : IO Unit := do
           ([available, vault, runtime, expected].all (fun flag => flag == "true" || flag == "false")) &&
             (allowSshAuthRoute (available == "true") (vault == "true") (runtime == "true") ==
               (expected == "true"))
+        | ["ssh-route", length, seen, sameAuthority, expected] =>
+          match length.toNat? with
+          | some n =>
+            ([seen, sameAuthority, expected].all (fun flag => flag == "true" || flag == "false")) &&
+              (allowSshRouteStep n (seen == "true") (sameAuthority == "true") == (expected == "true"))
+          | none => false
+        | ["ssh-forward", localPort, remotePort, expected] =>
+          match localPort.toNat?, remotePort.toNat? with
+          | some l, some r =>
+            (expected == "true" || expected == "false") &&
+              (allowSshForwardPorts l r == (expected == "true"))
+          | _, _ => false
         | ["cache-store", platform, store, expected] =>
           ((expected == "true") || (expected == "false")) &&
             (cacheStoreSupported platform store == (expected == "true"))
