@@ -71,10 +71,10 @@ Linux packages are tested on Ubuntu 22.04 and Rocky Linux 9. After downloading a
 
 ```sh
 # Ubuntu 22.04 x86-64; use arm64 instead of amd64 on ARM64.
-sudo dpkg -i ./keymaker_0.1.0_amd64.deb
+sudo dpkg -i ./keymaker_0.2.0_amd64.deb
 
 # Rocky Linux 9 x86-64; use aarch64 instead of x86_64 on ARM64.
-sudo rpm -i ./keymaker-0.1.0-1.x86_64.rpm
+sudo rpm -i ./keymaker-0.2.0-1.x86_64.rpm
 ```
 
 Backend tools such as `op`, `bws`, `vault`, `sops`, or `keepassxc-cli` are installed separately. The source-install walkthrough below works without a vault account.
