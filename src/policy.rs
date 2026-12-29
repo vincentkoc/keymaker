@@ -47,6 +47,11 @@ pub fn allow_ssh_identity(pin_matches: Option<bool>) -> bool {
     pin_matches.unwrap_or(true)
 }
 
+/// Route selection requires an available route and an applicable token source.
+pub fn allow_ssh_auth_route(available: bool, vault: bool, runtime_token: bool) -> bool {
+    available && (!runtime_token || vault)
+}
+
 pub fn is_valid_profile_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     if bytes.is_empty() || bytes.len() > 48 {

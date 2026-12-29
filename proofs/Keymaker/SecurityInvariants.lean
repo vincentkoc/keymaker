@@ -177,6 +177,18 @@ theorem ssh_pin_mismatch_refused : allowSshIdentity (some false) = false := rfl
 
 theorem matching_ssh_pin_allows_identity : allowSshIdentity (some true) = true := rfl
 
+def allowSshAuthRoute (available vault runtimeToken : Bool) : Bool :=
+  available && (!runtimeToken || vault)
+
+theorem unavailable_ssh_auth_route_refused (vault runtimeToken : Bool) :
+    allowSshAuthRoute false vault runtimeToken = false := rfl
+
+theorem external_ssh_agent_refuses_runtime_token :
+    allowSshAuthRoute true false true = false := rfl
+
+theorem available_ssh_agent_allows_its_own_auth :
+    allowSshAuthRoute true false false = true := rfl
+
 /-- 6. Weak SSH key & cipher rejection -/
 inductive SshKeyKind where
   | ed25519

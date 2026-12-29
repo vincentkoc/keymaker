@@ -37,6 +37,9 @@ pub enum Commands {
     /// Connect to a registered target via hardened OpenSSH and a scoped ephemeral ssh-agent
     Ssh {
         target: String,
+        /// Select a named vault or SSH-agent route.
+        #[arg(long)]
+        auth: Option<String>,
         #[arg(long)]
         runtime_token: bool,
         #[arg(last = true)]

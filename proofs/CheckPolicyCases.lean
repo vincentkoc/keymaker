@@ -37,6 +37,10 @@ def main (args : List String) : IO Unit := do
             (["none", "same", "different"].contains pin) &&
             (allowSshIdentity (if pin == "none" then none else some (pin == "same")) ==
               (expected == "true"))
+        | ["ssh-auth", available, vault, runtime, expected] =>
+          ([available, vault, runtime, expected].all (fun flag => flag == "true" || flag == "false")) &&
+            (allowSshAuthRoute (available == "true") (vault == "true") (runtime == "true") ==
+              (expected == "true"))
         | ["cache-store", platform, store, expected] =>
           ((expected == "true") || (expected == "false")) &&
             (cacheStoreSupported platform store == (expected == "true"))

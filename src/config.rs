@@ -83,8 +83,10 @@ fn default_token_store() -> String {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SshTargetConfig {
-    pub profile: String,
-    pub key_ref: String,
+    pub profile: Option<String>,
+    pub key_ref: Option<String>,
+    #[serde(default)]
+    pub auth: BTreeMap<String, SshAuthConfig>,
     #[serde(default)]
     pub public_key_ref: Option<String>,
     #[serde(default)]
@@ -100,6 +102,20 @@ pub struct SshTargetConfig {
     pub fixed_command: Option<String>,
     #[serde(default)]
     pub known_hosts: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum SshAuthConfig {
+    SshAgent {
+        socket: PathBuf,
+        public_key: String,
+    },
+    Vault {
+        profile: String,
+        key_ref: String,
+        public_key: String,
+    },
 }
 
 fn default_ttl() -> u32 {
@@ -193,11 +209,39 @@ impl KeymakerConfig {
             if let Some(public_key) = &target.public_key {
                 validate_local_ssh_pin(public_key)?;
             }
-            if !self.profiles.contains_key(&target.profile) {
+            match (&target.profile, &target.key_ref) {
+                (Some(profile), Some(_)) if self.profiles.contains_key(profile) => {}
+                (None, None) if !target.auth.is_empty()
+                    && target.public_key.is_none() && target.public_key_ref.is_none() => {}
+                _ => return Err(KeymakerError::Refusal(format!(
+                    "SSH target '{tname}' requires a valid vault profile and key reference, or named auth routes"
+                ))),
+            }
+            if !target.auth.is_empty() && target.known_hosts.is_none() {
                 return Err(KeymakerError::Refusal(format!(
-                    "ssh target '{tname}' references unknown profile '{}'",
-                    target.profile
+                    "SSH target '{tname}' with named auth requires an explicit known_hosts file"
                 )));
+            }
+            for (name, auth) in &target.auth {
+                if !is_valid_profile_name(name) {
+                    return Err(KeymakerError::Refusal("invalid SSH auth route name".into()));
+                }
+                let public_key = match auth {
+                    SshAuthConfig::SshAgent { socket, public_key } if socket.is_absolute() => {
+                        public_key
+                    }
+                    SshAuthConfig::Vault {
+                        profile,
+                        public_key,
+                        ..
+                    } if self.profiles.contains_key(profile) => public_key,
+                    _ => {
+                        return Err(KeymakerError::Refusal(format!(
+                            "SSH target '{tname}' has an invalid auth route"
+                        )))
+                    }
+                };
+                validate_local_ssh_pin(public_key)?;
             }
             if target.host.trim().is_empty()
                 || target.host.starts_with('-')
