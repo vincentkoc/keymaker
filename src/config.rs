@@ -47,11 +47,11 @@ pub struct ProfileConfig {
     pub cache: Option<CacheConfig>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 /// Maximum allowed credential cache lifetime (7 days), mirroring Lean `maxCacheAgeSeconds`.
 pub const MAX_CACHE_AGE_SECS: u64 = 604_800;
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct CacheConfig {
     pub store: String,
     pub keys: BTreeSet<String>,
