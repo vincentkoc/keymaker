@@ -915,3 +915,157 @@ fn concurrent_private_directory_creation_is_never_observed_as_public() {
         }
     });
 }
+
+#[cfg(unix)]
+#[test]
+fn run_clear_env_allowlist_drops_github_tokens_and_writes_secret_free_audit_log() {
+    let tmp = TempDir::new().unwrap();
+    let fake_op = install_fake_op(&tmp);
+    let audit = tmp.path().join("audit.jsonl");
+    let toml = format!(
+        r#"
+version = 1
+[profiles.personal]
+backend = "1password"
+vaults = ["{VAULT_A}"]
+token_store = "file"
+binary = "{}"
+[profiles.personal.keys]
+EXAMPLE_SIGNING_KEY = "op://{VAULT_A}/item/field"
+"#,
+        fake_op.display()
+    );
+    let root = setup_protected_config(&tmp, &toml, Some("svc-tok-123"));
+    let out = Command::new(env!("CARGO_BIN_EXE_keymaker"))
+        .args([
+            "run",
+            "personal",
+            "--key",
+            "EXAMPLE_SIGNING_KEY",
+            "--clear-env",
+            "--allow-env",
+            "KEEP_THIS",
+            "--audit-log",
+            audit.to_str().unwrap(),
+            "--",
+            "/bin/sh",
+            "-c",
+            "[ -z \"${GH_TOKEN+x}\" ] && [ -z \"${GITHUB_TOKEN+x}\" ] && [ \"$KEEP_THIS\" = ok ] && [ \"$EXAMPLE_SIGNING_KEY\" = resolved-field ]",
+        ])
+        .env("KEYMAKER_CONFIG_DIR", &root)
+        .env("GH_TOKEN", "synthetic-gh-token")
+        .env("GITHUB_TOKEN", "synthetic-github-token")
+        .env("KEEP_THIS", "ok")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let raw = fs::read_to_string(&audit).unwrap();
+    assert!(!raw.contains("resolved-field"));
+    assert!(!raw.contains("svc-tok-123"));
+    let rec: serde_json::Value = serde_json::from_str(raw.trim()).unwrap();
+    assert_eq!(rec["profile"], "personal");
+    assert_eq!(rec["keys"], serde_json::json!(["EXAMPLE_SIGNING_KEY"]));
+    assert_eq!(rec["clear_env"], true);
+    assert_eq!(rec["exit_code"], 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn run_secret_file_key_creates_0600_file_and_cleans_up_and_redacts_output() {
+    let tmp = TempDir::new().unwrap();
+    let fake_op = install_fake_op(&tmp);
+    let recorded_path = tmp.path().join("recorded-path");
+    let toml = format!(
+        r#"
+version = 1
+[profiles.personal]
+backend = "1password"
+vaults = ["{VAULT_A}"]
+token_store = "file"
+binary = "{}"
+[profiles.personal.keys]
+EXAMPLE_SIGNING_CERT = "op://{VAULT_A}/item/field"
+"#,
+        fake_op.display()
+    );
+    let root = setup_protected_config(&tmp, &toml, Some("svc-tok-123"));
+    let out = Command::new(env!("CARGO_BIN_EXE_keymaker"))
+        .args([
+            "run",
+            "personal",
+            "--secret-file-key",
+            "EXAMPLE_SIGNING_CERT",
+            "--redact-output",
+            "--",
+            "/bin/sh",
+            "-c",
+            &format!(
+                "printf '%s' \"$EXAMPLE_SIGNING_CERT\" > {} && python3 -c 'import os,stat,sys; assert stat.S_IMODE(os.stat(sys.argv[1]).st_mode) == 0o600' \"$EXAMPLE_SIGNING_CERT\" && cat \"$EXAMPLE_SIGNING_CERT\"",
+                recorded_path.display()
+            ),
+        ])
+        .env("KEYMAKER_CONFIG_DIR", &root)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!stdout.contains("resolved-field"));
+    assert!(stdout.contains("[REDACTED]"));
+    let secret_path = PathBuf::from(fs::read_to_string(&recorded_path).unwrap());
+    assert!(
+        !secret_path.exists(),
+        "secret temp file must be deleted on exit"
+    );
+}
+
+#[test]
+fn cache_config_accepts_7d_and_signing_suffixes_and_rejects_8d() {
+    let ok_toml = format!(
+        r#"
+version = 1
+[profiles.personal]
+backend = "1password"
+vaults = ["{VAULT_A}"]
+[profiles.personal.keys]
+APPLE_DEVID_SIGNING_CERT = "op://{VAULT_A}/item/cert"
+[profiles.personal.cache]
+store = "os"
+keys = ["APPLE_DEVID_SIGNING_CERT"]
+refresh_after = "1d"
+max_age = "7d"
+"#
+    );
+    let parsed: keymaker::config::KeymakerConfig = toml::from_str(&ok_toml).unwrap();
+    let cache = parsed.profiles["personal"].cache.as_ref().unwrap();
+    assert_eq!(cache.lifetimes().unwrap(), (86_400, 604_800));
+    assert!(keymaker::cache::key_supported(
+        "APPLE_DEVID_SIGNING_CERT",
+        true
+    ));
+    assert!(keymaker::cache::key_supported(
+        "APPLE_NOTARY_SIGNING_KEY",
+        true
+    ));
+    assert!(!keymaker::cache::key_supported(
+        "APPLE_DEVID_SIGNING_CERT",
+        false
+    ));
+    assert!(!keymaker::cache::key_supported("SSH_KEY", true));
+
+    let bad_toml = ok_toml.replace("max_age = \"7d\"", "max_age = \"8d\"");
+    let bad: keymaker::config::KeymakerConfig = toml::from_str(&bad_toml).unwrap();
+    assert!(bad.profiles["personal"]
+        .cache
+        .as_ref()
+        .unwrap()
+        .lifetimes()
+        .is_err());
+}

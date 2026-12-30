@@ -70,3 +70,13 @@ keychain-preflight	0	true	true
 keychain-preflight	0	false	false
 keychain-preflight	-25308	true	false
 keychain-preflight	-25308	false	false
+cache-key	APPLE_NOTARY_SIGNING_KEY	true	true
+cache-key	APPLE_DEVID_SIGNING_CERT	true	true
+cache-key	APPLE_DEVID_SIGNING_CERT	false	false
+cache-lifetime	86400	604800	true
+cache-lifetime	86400	604801	false
+cache-lifetime	0	604800	false
+cache-lifetime	604800	86400	false
+env-allowlist	OP_SERVICE_ACCOUNT_TOKEN	PATH,HOME	GH_TOKEN	ghp_example	drop
+env-allowlist	OP_SERVICE_ACCOUNT_TOKEN	PATH,HOME	PATH	/usr/bin	keep
+env-allowlist	OP_SERVICE_ACCOUNT_TOKEN	PATH,OP_SERVICE_ACCOUNT_TOKEN	OP_SERVICE_ACCOUNT_TOKEN	tok	drop

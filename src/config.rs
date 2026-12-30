@@ -49,6 +49,9 @@ pub struct ProfileConfig {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+/// Maximum allowed credential cache lifetime (7 days), mirroring Lean `maxCacheAgeSeconds`.
+pub const MAX_CACHE_AGE_SECS: u64 = 604_800;
+
 pub struct CacheConfig {
     pub store: String,
     pub keys: BTreeSet<String>,
@@ -66,17 +69,18 @@ impl CacheConfig {
                 "s" => 1,
                 "m" => 60,
                 "h" => 3600,
+                "d" => 86_400,
                 _ => return None,
             };
             digits.parse::<u64>().ok()?.checked_mul(multiplier)
         }
         let values = seconds(&self.refresh_after).zip(seconds(&self.max_age));
         match values {
-            Some((refresh, max)) if refresh > 0 && refresh <= max && max <= 86_400 => {
+            Some((refresh, max)) if refresh > 0 && refresh <= max && max <= MAX_CACHE_AGE_SECS => {
                 Ok((refresh, max))
             }
             _ => Err(KeymakerError::Refusal(
-                "cache requires 0 < refresh_after <= max_age <= 24h (s, m or h)".into(),
+                "cache requires 0 < refresh_after <= max_age <= 7d (s, m, h or d)".into(),
             )),
         }
     }

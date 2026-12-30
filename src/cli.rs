@@ -21,6 +21,24 @@ pub enum Commands {
         keys: Vec<String>,
         #[arg(long = "env")]
         envs: Vec<String>,
+        /// Materialize a registered key to a 0600 temp file and pass its path in NAME
+        #[arg(long = "secret-file-key")]
+        secret_file_keys: Vec<String>,
+        /// Materialize a pinned URI to a 0600 temp file and pass its path in NAME
+        #[arg(long = "secret-file-env")]
+        secret_file_envs: Vec<String>,
+        /// Start child with an empty environment (keeping only --allow-env and requested secrets)
+        #[arg(long)]
+        clear_env: bool,
+        /// Inherit only these env var names (implies --clear-env)
+        #[arg(long = "allow-env")]
+        allow_env: Vec<String>,
+        /// Append a secret-free JSONL audit record for this invocation
+        #[arg(long = "audit-log")]
+        audit_log: Option<PathBuf>,
+        /// Pipe child stdout/stderr and redact injected secret values before forwarding
+        #[arg(long)]
+        redact_output: bool,
         #[arg(long)]
         runtime_token: bool,
         #[arg(last = true, required = true)]

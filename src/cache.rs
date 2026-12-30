@@ -8,7 +8,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 const RETRY_DELAY: u64 = 60;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-const MAX_RECORD: usize = 4096;
+const MAX_RECORD: usize = 32 * 1024;
 
 #[derive(Deserialize, Serialize, Zeroize, ZeroizeOnDrop)]
 #[serde(deny_unknown_fields)]
@@ -75,9 +75,12 @@ pub fn may_serve(
     binding_matches && age < max && (age < refresh || rate_limited)
 }
 
-/// Cache selection requires a registered API key name.
+/// Cache selection requires a registered API or signing credential name.
 pub fn key_supported(name: &str, registered: bool) -> bool {
-    registered && name.ends_with("_API_KEY")
+    registered
+        && (name.ends_with("_API_KEY")
+            || name.ends_with("_SIGNING_KEY")
+            || name.ends_with("_SIGNING_CERT"))
 }
 
 /// Store selection is part of the shared cache policy.
@@ -542,7 +545,7 @@ mod platform {
     use std::time::Duration;
     use zeroize::Zeroizing;
 
-    const MAX_CIPHERTEXT: usize = 16 * 1024;
+    const MAX_CIPHERTEXT: usize = 64 * 1024;
 
     pub struct SystemdStore {
         name: String,

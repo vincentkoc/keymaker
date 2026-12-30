@@ -88,10 +88,52 @@ pub fn clean_process_env() -> BTreeMap<String, String> {
     clean_process_env_excluding(&[])
 }
 
+pub fn allow_env_pair_allowlist(
+    key: &str,
+    value: &str,
+    bootstrap_names: &[String],
+    allowlist: &[String],
+) -> bool {
+    allowlist.iter().any(|name| name == key)
+        && !is_blocked_key(key)
+        && !is_configured_bootstrap(key, bootstrap_names)
+        && !is_blocked_value(value)
+}
+
+pub fn scrub_pairs_allowlist<I, K, V>(
+    pairs: I,
+    bootstrap_names: &[String],
+    allowlist: &[String],
+) -> BTreeMap<String, String>
+where
+    I: IntoIterator<Item = (K, V)>,
+    K: Into<String>,
+    V: Into<String>,
+{
+    let mut clean = BTreeMap::new();
+    for (k, v) in pairs {
+        let key = k.into();
+        let value = v.into();
+        if allow_env_pair_allowlist(&key, &value, bootstrap_names, allowlist) {
+            clean.insert(key, value);
+        }
+    }
+    clean
+}
+
 pub fn clean_process_env_excluding(bootstrap_names: &[String]) -> BTreeMap<String, String> {
     let utf8_env = std::env::vars_os()
         .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)));
     scrub_pairs_excluding(utf8_env, bootstrap_names)
+}
+
+pub fn clean_process_env_allowlist(
+    bootstrap_names: &[String],
+    allowlist: &[String],
+) -> BTreeMap<String, String> {
+    let utf8_env = std::env::vars_os()
+        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)));
+    scrub_pairs_allowlist(utf8_env, bootstrap_names, allowlist)
 }
 
 pub fn provider_command(binary: impl AsRef<OsStr>, bootstrap_names: &[String]) -> Command {
