@@ -25,6 +25,16 @@ def main (args : List String) : IO Unit := do
         | ["env", names, key, value, expectation] =>
           (expectation == "keep" || expectation == "drop") &&
             (allowEnvPair (names.splitOn ",") key value == (expectation == "keep"))
+        | ["env-allowlist", names, allowlist, key, value, expectation] =>
+          (expectation == "keep" || expectation == "drop") &&
+            (allowEnvPairAllowlist (names.splitOn ",") (allowlist.splitOn ",") key value ==
+              (expectation == "keep"))
+        | ["cache-lifetime", refresh, max, expected] =>
+          match refresh.toNat?, max.toNat? with
+          | some r, some m =>
+            (expected == "true" || expected == "false") &&
+              (cacheLifetimeAllowed r m == (expected == "true"))
+          | _, _ => false
         | ["cache-key", name, registered, expected] =>
           ([registered, expected].all (fun flag => flag == "true" || flag == "false")) &&
             (cacheKeySupported name (registered == "true") == (expected == "true"))

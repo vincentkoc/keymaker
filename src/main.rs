@@ -4,7 +4,9 @@ use keymaker::cache;
 use keymaker::cli::{CacheCommand, Cli, Commands};
 use keymaker::config::KeymakerConfig;
 use keymaker::crypto_policy::{audit_ssh_config_text, CryptoFinding};
-use keymaker::env_scrub::clean_process_env_excluding;
+use keymaker::env_scrub::{
+    clean_process_env_allowlist, clean_process_env_excluding, is_blocked_key, redact_secrets,
+};
 use keymaker::error::KeymakerError;
 use keymaker::policy::{check_ref, is_valid_env_name};
 use keymaker::ssh::{query_ssh_target, run_hardened_ssh, run_with_ephemeral_agent, SshOptions};
@@ -14,9 +16,12 @@ use keymaker::store::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::fs::OpenOptions;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tempfile::TempDir;
 use zeroize::Zeroizing;
 
 #[derive(Serialize)]
@@ -64,12 +69,34 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
             profile,
             keys,
             envs,
+            secret_file_keys,
+            secret_file_envs,
+            clear_env,
+            allow_env,
+            audit_log,
+            redact_output,
             runtime_token,
             cmd,
         } => {
             let p = cfg.get_profile(&profile)?;
             let backend = backend_for(&p.backend)?;
             let policy = p.policy(backend.scheme());
+            let bootstrap_names = cfg.bootstrap_env_names();
+
+            for var in &allow_env {
+                if !is_valid_env_name(var) {
+                    return Err(KeymakerError::Refusal(format!(
+                        "invalid --allow-env name '{var}'"
+                    )));
+                }
+                if is_blocked_key(var)
+                    || bootstrap_names.iter().any(|b| b.eq_ignore_ascii_case(var))
+                {
+                    return Err(KeymakerError::Refusal(format!(
+                        "refusing to allow blocked or bootstrap env var '{var}'"
+                    )));
+                }
+            }
 
             let mut requested = Vec::new();
             for key_name in &keys {
@@ -85,7 +112,7 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
                 })?;
                 let parsed = backend.parse_ref(raw_ref)?;
                 check_ref(&policy, &parsed)?;
-                requested.push((key_name.clone(), parsed, true));
+                requested.push((key_name.clone(), parsed, true, false));
             }
             for spec in &envs {
                 let (env_k, raw_ref) = spec.split_once('=').ok_or_else(|| {
@@ -98,15 +125,48 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
                 }
                 let parsed = backend.parse_ref(raw_ref)?;
                 check_ref(&policy, &parsed)?;
-                requested.push((env_k.to_string(), parsed, false));
+                requested.push((env_k.to_string(), parsed, false, false));
+            }
+            for key_name in &secret_file_keys {
+                if !is_valid_env_name(key_name) {
+                    return Err(KeymakerError::Refusal(format!(
+                        "invalid secret file key name '{key_name}'"
+                    )));
+                }
+                let raw_ref = p.keys.get(key_name).ok_or_else(|| {
+                    KeymakerError::Refusal(format!(
+                        "key '{key_name}' is not registered in profile '{profile}'"
+                    ))
+                })?;
+                let parsed = backend.parse_ref(raw_ref)?;
+                check_ref(&policy, &parsed)?;
+                requested.push((key_name.clone(), parsed, true, true));
+            }
+            for spec in &secret_file_envs {
+                let (env_k, raw_ref) = spec.split_once('=').ok_or_else(|| {
+                    KeymakerError::Refusal("--secret-file-env must be formatted as NAME=uri".into())
+                })?;
+                if !is_valid_env_name(env_k) {
+                    return Err(KeymakerError::Refusal(format!(
+                        "invalid env var name '{env_k}'"
+                    )));
+                }
+                let parsed = backend.parse_ref(raw_ref)?;
+                check_ref(&policy, &parsed)?;
+                requested.push((env_k.to_string(), parsed, false, true));
             }
 
             let token = load_profile_token(&root, &profile, p, runtime_token)?;
             let ctx = BackendContext::new(profile.clone(), token, p.binary.clone(), 45)
                 .with_bootstrap_names(&cfg);
-            let mut child_env = clean_process_env_excluding(&cfg.bootstrap_env_names());
-            let mut resolved_secrets: Vec<(String, Zeroizing<String>)> = Vec::new();
-            for (key, reference, named) in requested {
+            let strict_env = clear_env || !allow_env.is_empty();
+            let mut child_env = if strict_env {
+                clean_process_env_allowlist(&bootstrap_names, &allow_env)
+            } else {
+                clean_process_env_excluding(&bootstrap_names)
+            };
+            let mut resolved_secrets: Vec<(String, Zeroizing<String>, bool)> = Vec::new();
+            for (key, reference, named, as_file) in requested {
                 let fetch = || backend.resolve(&ctx, &reference);
                 let value = match p
                     .cache
@@ -124,18 +184,62 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
                     )?,
                     None => fetch()?,
                 };
-                resolved_secrets.push((key, value));
+                resolved_secrets.push((key, value, as_file));
             }
-            for (k, v) in &resolved_secrets {
-                child_env.insert(k.clone(), v.as_str().to_string());
+
+            let has_secret_files = resolved_secrets.iter().any(|(_, _, as_file)| *as_file);
+            let secret_dir = if has_secret_files {
+                Some(create_private_tempdir()?)
+            } else {
+                None
+            };
+            let mut env_key_names = Vec::new();
+            let mut file_key_names = Vec::new();
+            for (idx, (k, v, as_file)) in resolved_secrets.iter().enumerate() {
+                if *as_file {
+                    let dir = secret_dir.as_ref().expect("secret temp dir created");
+                    let path = dir.path().join(format!("{idx}-{k}"));
+                    write_private_secret_file(&path, v.as_bytes())?;
+                    child_env.insert(k.clone(), path.to_string_lossy().into_owned());
+                    file_key_names.push(k.clone());
+                } else {
+                    child_env.insert(k.clone(), v.as_str().to_string());
+                    env_key_names.push(k.clone());
+                }
             }
-            let status = Command::new(&cmd[0])
-                .args(&cmd[1..])
-                .env_clear()
-                .envs(child_env)
-                .status()
-                .map_err(|e| KeymakerError::Backend(format!("failed to exec '{}': {e}", cmd[0])))?;
-            Ok(status.code().unwrap_or(1))
+
+            let exit_code = if redact_output {
+                let secret_values: Vec<String> = resolved_secrets
+                    .iter()
+                    .map(|(_, v, _)| v.as_str().to_string())
+                    .collect();
+                run_with_redacted_output(&cmd, &child_env, &secret_values)?
+            } else {
+                let status = Command::new(&cmd[0])
+                    .args(&cmd[1..])
+                    .env_clear()
+                    .envs(child_env)
+                    .status()
+                    .map_err(|e| {
+                        KeymakerError::Backend(format!("failed to exec '{}': {e}", cmd[0]))
+                    })?;
+                status.code().unwrap_or(1)
+            };
+
+            drop(secret_dir);
+
+            if let Some(log_path) = audit_log.as_deref() {
+                append_run_audit_log(
+                    log_path,
+                    &profile,
+                    &env_key_names,
+                    &file_key_names,
+                    strict_env,
+                    &cmd,
+                    exit_code,
+                )?;
+            }
+            Ok(exit_code)
         }
         Commands::SshAgent {
             target,
@@ -346,6 +450,148 @@ fn execute(cli: Cli) -> Result<i32, KeymakerError> {
             Ok(if has_errors { 1 } else { 0 })
         }
     }
+}
+
+#[derive(Serialize)]
+struct RunAuditRecord {
+    timestamp_unix: u64,
+    profile: String,
+    keys: Vec<String>,
+    secret_file_keys: Vec<String>,
+    clear_env: bool,
+    command: String,
+    command_sha256: String,
+    exit_code: i32,
+}
+
+fn create_private_tempdir() -> Result<TempDir, KeymakerError> {
+    let dir = TempDir::new()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(dir)
+}
+
+fn write_private_secret_file(path: &Path, bytes: &[u8]) -> Result<(), KeymakerError> {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+fn run_with_redacted_output(
+    cmd: &[String],
+    child_env: &BTreeMap<String, String>,
+    secrets: &[String],
+) -> Result<i32, KeymakerError> {
+    let mut child = Command::new(&cmd[0])
+        .args(&cmd[1..])
+        .env_clear()
+        .envs(child_env)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| KeymakerError::Backend(format!("failed to exec '{}': {e}", cmd[0])))?;
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let out_secrets = secrets.to_vec();
+    let err_secrets = secrets.to_vec();
+
+    let out_thread = std::thread::spawn(move || {
+        if let Some(stream) = stdout {
+            let mut reader = BufReader::new(stream);
+            let mut line = Vec::new();
+            let refs: Vec<&str> = out_secrets.iter().map(String::as_str).collect();
+            let mut handle = std::io::stdout().lock();
+            while reader.read_until(b'\n', &mut line).unwrap_or(0) > 0 {
+                let text = String::from_utf8_lossy(&line);
+                let scrubbed = redact_secrets(&text, &refs);
+                let _ = handle.write_all(scrubbed.as_bytes());
+                line.clear();
+            }
+            let _ = handle.flush();
+        }
+    });
+    let err_thread = std::thread::spawn(move || {
+        if let Some(stream) = stderr {
+            let mut reader = BufReader::new(stream);
+            let mut line = Vec::new();
+            let refs: Vec<&str> = err_secrets.iter().map(String::as_str).collect();
+            let mut handle = std::io::stderr().lock();
+            while reader.read_until(b'\n', &mut line).unwrap_or(0) > 0 {
+                let text = String::from_utf8_lossy(&line);
+                let scrubbed = redact_secrets(&text, &refs);
+                let _ = handle.write_all(scrubbed.as_bytes());
+                line.clear();
+            }
+            let _ = handle.flush();
+        }
+    });
+
+    let status = child
+        .wait()
+        .map_err(|e| KeymakerError::Backend(format!("failed to wait for '{}': {e}", cmd[0])))?;
+    let _ = out_thread.join();
+    let _ = err_thread.join();
+    Ok(status.code().unwrap_or(1))
+}
+
+fn append_run_audit_log(
+    path: &Path,
+    profile: &str,
+    keys: &[String],
+    secret_file_keys: &[String],
+    clear_env: bool,
+    cmd: &[String],
+    exit_code: i32,
+) -> Result<(), KeymakerError> {
+    let timestamp_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut hasher = Sha256::new();
+    for arg in cmd {
+        hasher.update((arg.len() as u64).to_be_bytes());
+        hasher.update(arg.as_bytes());
+    }
+    let command_sha256 = hex::encode(hasher.finalize());
+    let record = RunAuditRecord {
+        timestamp_unix,
+        profile: profile.to_string(),
+        keys: keys.to_vec(),
+        secret_file_keys: secret_file_keys.to_vec(),
+        clear_env,
+        command: cmd.first().cloned().unwrap_or_default(),
+        command_sha256,
+        exit_code,
+    };
+    let mut line = serde_json::to_string(&record)
+        .map_err(|e| KeymakerError::Backend(format!("failed to serialize audit log: {e}")))?;
+    line.push('\n');
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut opts = OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path)?;
+    file.write_all(line.as_bytes())?;
+    file.sync_all()?;
+    Ok(())
 }
 
 fn run_doctor(root: &Path, cfg: &KeymakerConfig) -> Vec<DoctorFinding> {

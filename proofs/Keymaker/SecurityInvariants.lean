@@ -122,6 +122,20 @@ def allowEnvPair (bootstrapNames : List String) (key value : String) : Bool :=
   !(isBlockedEnvKey key || isBlockedEnvVal value ||
     bootstrapNames.any (fun name => key.toUpper == name.toUpper))
 
+def allowEnvPairAllowlist (bootstrapNames allowlist : List String) (key value : String) : Bool :=
+  allowlist.any (fun name => name == key) && allowEnvPair bootstrapNames key value
+
+theorem allowlist_drops_unlisted_env (bootstrapNames allowlist : List String) (key value : String)
+    (unlisted : key ∉ allowlist) :
+    allowEnvPairAllowlist bootstrapNames allowlist key value = false := by
+  have notFound : allowlist.any (fun name => name == key) = false := by
+    apply List.any_eq_false.mpr
+    intro name member
+    simp only [beq_iff_eq]
+    intro same
+    exact unlisted (same ▸ member)
+  simp [allowEnvPairAllowlist, notFound]
+
 theorem configured_bootstrap_always_dropped (names : List String) (key value name : String)
     (member : name ∈ names) (sameName : key.toUpper = name.toUpper) :
     allowEnvPair names key value = false := by
@@ -321,15 +335,30 @@ theorem weak_ciphers_rejected :
 
 /-! ## API cache admission and delivery policy -/
 
+def maxCacheAgeSeconds : Nat := 604800
+
+def cacheLifetimeAllowed (refresh max : Nat) : Bool :=
+  decide (0 < refresh) && decide (refresh ≤ max) && decide (max ≤ maxCacheAgeSeconds)
+
+theorem cache_lifetime_bounded (refresh max : Nat)
+    (allowed : cacheLifetimeAllowed refresh max = true) :
+    0 < refresh ∧ refresh ≤ max ∧ max ≤ maxCacheAgeSeconds := by
+  unfold cacheLifetimeAllowed at allowed
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at allowed
+  exact ⟨allowed.1.1, allowed.1.2, allowed.2⟩
+
+def hasCacheableSuffix (name : String) : Bool :=
+  name.endsWith "_API_KEY" || name.endsWith "_SIGNING_KEY" || name.endsWith "_SIGNING_CERT"
+
 def cacheKeySupported (name : String) (registered : Bool) : Bool :=
-  registered && name.endsWith "_API_KEY"
+  registered && hasCacheableSuffix name
 
 theorem unregistered_key_cannot_be_cached (name : String) :
     cacheKeySupported name false = false := by
   simp [cacheKeySupported]
 
-theorem cache_key_requires_api_suffix (name : String)
-    (unsupported : name.endsWith "_API_KEY" = false) :
+theorem cache_key_requires_allowed_suffix (name : String)
+    (unsupported : hasCacheableSuffix name = false) :
     cacheKeySupported name true = false := by
   simp [cacheKeySupported, unsupported]
 

@@ -96,7 +96,7 @@ The examples below assume a configured `build` profile, a registered `builder` t
 keymaker run build --key BUILD_TOKEN -- ./build
 ```
 
-`--key` looks up a registered name. `--env NAME=URI` accepts a direct reference within the profile’s scope. Keymaker filters configured runtime-token variables, known bootstrap variables, and secret references before adding the requested values. The consumer inherits other environment variables. Provider CLIs receive only the process and certificate settings they need and the credential chosen for that profile.
+`--key` looks up a registered name. `--env NAME=URI` accepts a direct reference within the profile’s scope. `--secret-file-key NAME` and `--secret-file-env NAME=URI` materialize the secret into a `0600` temp file (inside a `0700` temp directory removed when the child exits) and pass that path in `NAME`. Keymaker filters configured runtime-token variables, known bootstrap variables, and secret references before adding the requested values. Pass `--clear-env` (optionally with repeatable `--allow-env NAME`) to start the child with an allowlist-only environment; `--redact-output` pipes child stdout/stderr and replaces injected secret values with `[REDACTED]`; `--audit-log PATH` appends a secret-free JSONL record (timestamp, profile, key names, command digest, exit code). Provider CLIs receive only the process and certificate settings they need and the credential chosen for that profile.
 
 ### Connect over SSH
 
@@ -189,6 +189,8 @@ keys = ["EXAMPLE_API_KEY"]
 refresh_after = "12h"
 max_age = "24h"
 ```
+
+Cacheable registered names end with `_API_KEY`, `_SIGNING_KEY`, or `_SIGNING_CERT`, and `max_age` may be set up to `7d` (`604800` seconds; units `s`, `m`, `h`, or `d`).
 
 Pass the example key with `keymaker run personal --key EXAMPLE_API_KEY -- command`. A hit
 doesn't contact 1Password. After 12 hours, the next use attempts one refresh.
