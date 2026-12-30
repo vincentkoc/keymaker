@@ -1,4 +1,4 @@
-use keymaker::env_scrub::scrub_pairs_excluding;
+use keymaker::env_scrub::{allow_env_pair_allowlist, scrub_pairs_excluding};
 use keymaker::policy::{handle_mutation_outcome, MutationOutcome, NextAction};
 
 #[test]
@@ -12,6 +12,20 @@ fn lean_and_rust_share_policy_cases() {
                 let names = names.split(',').map(str::to_owned).collect::<Vec<_>>();
                 let keep = scrub_pairs_excluding([(*key, *value)], &names).contains_key(*key);
                 matches!((*expectation, keep), ("keep", true) | ("drop", false))
+            }
+            ["env-allowlist", names, allowlist, key, value, expectation] => {
+                let names = names.split(',').map(str::to_owned).collect::<Vec<_>>();
+                let allowlist = allowlist.split(',').map(str::to_owned).collect::<Vec<_>>();
+                let keep = allow_env_pair_allowlist(key, value, &names, &allowlist);
+                matches!((*expectation, keep), ("keep", true) | ("drop", false))
+            }
+            ["cache-lifetime", refresh, max, expected] => {
+                let refresh = refresh.parse::<u64>().unwrap();
+                let max = max.parse::<u64>().unwrap();
+                let ok = refresh > 0
+                    && refresh <= max
+                    && max <= keymaker::config::MAX_CACHE_AGE_SECS;
+                ok == expected.parse::<bool>().unwrap()
             }
             ["cache-key", name, registered, expected] => {
                 keymaker::cache::key_supported(name, registered.parse::<bool>().unwrap())
