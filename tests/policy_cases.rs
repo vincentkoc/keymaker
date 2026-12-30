@@ -22,9 +22,8 @@ fn lean_and_rust_share_policy_cases() {
             ["cache-lifetime", refresh, max, expected] => {
                 let refresh = refresh.parse::<u64>().unwrap();
                 let max = max.parse::<u64>().unwrap();
-                let ok = refresh > 0
-                    && refresh <= max
-                    && max <= keymaker::config::MAX_CACHE_AGE_SECS;
+                let ok =
+                    refresh > 0 && refresh <= max && max <= keymaker::config::MAX_CACHE_AGE_SECS;
                 ok == expected.parse::<bool>().unwrap()
             }
             ["cache-key", name, registered, expected] => {
